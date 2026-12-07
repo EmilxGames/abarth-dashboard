@@ -57,7 +57,7 @@ inline constexpr uint8_t  kMaxNoDataBeforeBackoff   = 10;
 
 /// Una volta marcato "non supportato", ogni quanti ms riprovarlo comunque?
 /// (cosi' un PID perso transitoriamente puo' tornare attivo). 0 = mai.
-inline constexpr uint32_t kNotSupportedRetryMs      = 20000;
+inline constexpr uint32_t kNotSupportedRetryMs      = 300000;  ///< 5 min: i PID assenti rubavano tempo agli altri
 
 /// Numero massimo di fallimenti consecuti su un PID prima di disconnettere
 /// il link (presupposto: il dongle BLE e' morto). Soglia alta per evitare

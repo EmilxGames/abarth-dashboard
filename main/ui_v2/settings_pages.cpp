@@ -24,6 +24,7 @@
 #include "config/connection.h"
 #include "config/auto_brightness.h"
 #include "config/fuel_log.h"
+#include "config/trip_computer.h"
 #include "config/saved_links.h"
 #include "config/settings.h"
 #include "config/warmup_manager.h"
@@ -540,10 +541,147 @@ void page_fuel_item(int idx) {
     }, true);
 }
 
+string dur(uint32_t s) {
+    return s >= 3600 ? fmt("%uh %02um", static_cast<unsigned>(s / 3600), static_cast<unsigned>(s / 60 % 60))
+                     : fmt("%u min", static_cast<unsigned>(s / 60));
+}
+
+void page_trip_counter(int id) {
+    if (id < 0 || id >= trip::kCounters) return;
+    const auto cid = static_cast<trip::CounterId>(id);
+    lv_obj_t* l = sp::push(trip::counterName(cid));
+    auto cv = [id]() { return trip::snapshot().c[id]; };
+    sp::section(l, cid == trip::Journey ? "SI AZZERA DA SOLO DOPO 4 ORE DI SOSTA"
+                 : cid == trip::SinceRefuel ? "SI AZZERA DA SOLO A OGNI RIFORNIMENTO" : "CONTATORE");
+    sp::rowValue(l, "Consumo medio", [cv]() { const auto c = cv(); return c.l100 >= 0 ? fmt("%.1f L/100 km", c.l100) : string("-"); });
+    sp::rowValue(l, "Chilometri al litro", [cv]() { const auto c = cv(); return c.km_per_l > 0 ? fmt("%.1f km/L", c.km_per_l) : string("-"); });
+    sp::rowValue(l, "Distanza", [cv]() { return fmt("%.1f km", cv().km); });
+    sp::rowValue(l, "Carburante consumato", [cv]() { return fmt("%.2f L", cv().liters); });
+    sp::rowValue(l, "Costo", [cv]() { const auto c = cv(); return c.eur > 0 ? fmt("%.2f \xE2\x82\xAC", c.eur) : string("serve il prezzo"); });
+    sp::rowValue(l, "Tempo di guida", [cv]() { return dur(cv().drive_s); });
+    sp::rowValue(l, "Velocit\xC3\xA0 media", [cv]() { const auto c = cv(); return c.avg_kmh >= 0 ? fmt("%.0f km/h", c.avg_kmh) : string("-"); });
+    sp::rowValue(l, "Dal", [cv]() { return date_time(cv().start_epoch); });
+    sp::section(l, "");
+    const bool total = cid == trip::Total;
+    sp::rowAction(l, total ? "Azzera totale" : "Azzera", [cid, total]() {
+        sp::confirm("Azzera", total ? "Azzerare il totale? Si perdono km, litri e media di tutta la vita del display."
+                                    : fmt("Azzerare il contatore %s?", trip::counterName(cid)),
+                    "Azzera", [cid]() { trip::reset(cid); }, total);
+    }, total);
+}
+
+/// litri risparmiati con segno, euro se c'e' il prezzo
+string saved_text(float l_, float eur) {
+    if (std::fabs(l_) < 0.005f) return string("0 L");
+    // + = risparmiati, - = consumati in piu' rispetto alla media
+    string t = fmt("%+.2f L", l_);
+    if (std::fabs(eur) >= 0.01f) t += fmt(" \xC2\xB7 %.2f \xE2\x82\xAC", std::fabs(eur));
+    return t;
+}
+
+void page_eco() {
+    lv_obj_t* l = sp::push("Guida a risparmio");
+    sp::section(l, "ADESSO");
+    sp::rowValue(l, "Ritmo attuale", []() {
+        const auto e = trip::snapshot().eco;
+        return e.steady ? fmt("%.1f L/100 a %.0f km/h", e.pace_l100, e.speed_kmh) : string("andatura variabile");
+    });
+    sp::rowValue(l, "La tua media", []() {
+        const auto e = trip::snapshot().eco;
+        return e.ref_l100 > 0 ? fmt("%.1f L/100 km", e.ref_l100) : string("dopo 100 km");
+    });
+    sp::rowValue(l, "Prossimi 50 km", []() {
+        const auto a = trip::snapshot().eco.advice;
+        if (!a.ok) return string("-");
+        // litri in meno (o in piu') rispetto alla media e km che valgono
+        return fmt("%+.1f L \xC2\xB7 %+.0f km", -a.save_l, a.save_km);
+    });
+    sp::rowValue(l, "Autonomia al ritmo", []() {
+        const auto a = trip::snapshot().eco.advice;
+        return a.ok && a.range_pace >= 0 ? fmt("%.0f km (media %.0f)", a.range_pace, a.range_ref) : string("-");
+    });
+    sp::rowValue(l, "Velocit\xC3\xA0 ideale", []() {
+        const auto e = trip::snapshot().eco;
+        return e.tip.ok ? fmt("%d: -%.1f L/100", e.tip.to_kmh, e.tip.save_l100) : string("-");
+    });
+
+    sp::section(l, "ECO SCORE");
+    sp::rowValue(l, "Viaggio in corso", []() { const int v = trip::snapshot().eco.score; return v >= 0 ? fmt("%d / 100", v) : string("dopo 3 km"); });
+    sp::rowValue(l, "Ultimo viaggio", []() { const int v = trip::snapshot().eco.last; return v >= 0 ? fmt("%d / 100", v) : string("-"); });
+    sp::rowValue(l, "Record", []() { const int v = trip::snapshot().eco.best; return v >= 0 ? fmt("%d / 100", v) : string("-"); });
+    sp::rowInfo(l, []() {
+        return string("60% consumo rispetto alla tua media, 25% guida fluida (niente accelerazioni o frenate brusche), "
+                      "15% poco tempo fermo a motore acceso. Il record conta i viaggi di almeno 10 km.");
+    });
+
+    sp::section(l, "RISPARMIO RISPETTO ALLA MEDIA");
+    static const char* const kNames[3] = {"Questo viaggio", "Questo mese", "Da sempre"};
+    for (int i = 0; i < 3; ++i) {
+        sp::rowValue(l, kNames[i], [i]() { const auto e = trip::snapshot().eco; return saved_text(e.saved_l[i], e.saved_eur[i]); });
+    }
+
+    sp::section(l, "CONSUMO PER VELOCIT\xC3\x80");
+    const auto bv = trip::ecoBands();
+    bool any = false;
+    for (int b = 3; b < trip::eco::Bands::kBands; ++b) {
+        if (bv.l100[b] < 0) continue;
+        any = true;
+        const string name = b == trip::eco::Bands::kBands - 1 ? string("oltre 150 km/h") : fmt("%d-%d km/h", b * 10, b * 10 + 9);
+        sp::rowValue(l, name.c_str(), [b]() {
+            const auto v = trip::ecoBands();
+            return v.l100[b] >= 0 ? fmt("%.1f L/100 \xC2\xB7 %.0f km", v.l100[b], v.km[b]) : string("-");
+        });
+    }
+    sp::rowInfo(l, [any]() {
+        return string(any ? "" : "Ancora pochi dati. ") +
+               "Il display impara quanto consuma la tua auto a ogni velocit\xC3\xA0, solo nei tratti ad andatura costante "
+               "e a motore caldo, e usa questi dati per la velocit\xC3\xA0 ideale. I dati vecchi pesano sempre meno.";
+    });
+    sp::section(l, "");
+    sp::rowAction(l, "Azzera statistiche risparmio", []() {
+        sp::confirm("Azzera", "Azzerare risparmio, eco score, record e consumi per velocit\xC3\xA0?", "Azzera",
+                    []() { trip::resetEco(); }, true);
+    }, true);
+}
+
 void page_fuel() {
-    lv_obj_t* l = sp::push("Rifornimenti");
+    lv_obj_t* l = sp::push("Consumi e rifornimenti");
     const bool sim = current().demo_mode;
     const auto v = fuel::list();
+    sp::section(l, sim ? "COMPUTER DI BORDO (SIMULAZIONE)" : "COMPUTER DI BORDO");
+    for (int i = 0; i < trip::kCounters; ++i) {
+        sp::rowNav(l, trip::counterName(static_cast<trip::CounterId>(i)), [i]() {
+            const auto c = trip::snapshot().c[i];
+            return c.l100 >= 0 ? fmt("%.1f L/100 \xC2\xB7 %.0f km", c.l100, c.km) : fmt("%.0f km", c.km);
+        }, [i]() { page_trip_counter(i); });
+    }
+    sp::rowValue(l, "Carburante nel serbatoio", []() {
+        const auto s = trip::snapshot();
+        return s.tank_l >= 0 ? fmt("%.1f L (%.0f%%)", s.tank_l, s.level_pct) : string("livello non disponibile");
+    });
+    sp::rowValue(l, "Autonomia", []() {
+        const auto s = trip::snapshot();
+        if (s.range_km < 0) return string("-");
+        return s.recent_l100 > 0 ? fmt("%.0f km (a %.1f L/100)", s.range_km, s.recent_l100) : fmt("%.0f km", s.range_km);
+    });
+    sp::rowNav(l, "Guida a risparmio", []() {
+        const auto e = trip::snapshot().eco;
+        return e.score >= 0 ? fmt("eco score %d", e.score) : string("");
+    }, []() { page_eco(); });
+    sp::rowStepper(l, "Riserva esclusa", []() {
+        const uint8_t r = current().fuel_reserve_x2;
+        return r ? fmt("%.1f L", r * 0.5f) : string("nessuna");
+    }, []() { setFuelReserveX2(current().fuel_reserve_x2 - 1); }, []() { setFuelReserveX2(current().fuel_reserve_x2 + 1); });
+    sp::rowStepper(l, "Prezzo benzina", []() {
+        const uint32_t p = fuel::lastPriceMilli();
+        return p ? fmt("%.3f \xE2\x82\xAC/L", p / 1000.0f) : string("non inserito");
+    }, []() {
+        const uint32_t p = fuel::lastPriceMilli();
+        fuel::setPriceMilli(p ? (p > 10 ? p - 10 : 0) : 1850);
+    }, []() {
+        const uint32_t p = fuel::lastPriceMilli();
+        fuel::setPriceMilli(p ? p + 10 : 1850);
+    });
     sp::section(l, sim ? "ULTIMO RIFORNIMENTO (SIMULAZIONE)" : "ULTIMO RIFORNIMENTO");
     if (v.empty()) {
         sp::rowInfo(l, []() {
@@ -562,15 +700,10 @@ void page_fuel() {
         async::postToUi([]() { sp::popAll(); page_fuel(); page_fuel_item(0); });
     });
 
-    sp::section(l, "STATISTICHE");
-    sp::rowValue(l, "Consumo medio", []() {
+    sp::section(l, "STATISTICHE RIFORNIMENTI");
+    sp::rowValue(l, "Consumo tra i pieni", []() {
         const auto st = fuel::stats();
         return st.has_consumption ? fmt("%.1f L/100 km \xC2\xB7 %.1f km/L", st.l_per_100km, st.km_per_l) : string("dopo due rifornimenti");
-    });
-    sp::rowValue(l, "Autonomia stimata", []() {
-        const auto st = fuel::stats();
-        if (st.has_range) return fmt("%.0f km (%.0f%%)", st.range_km, st.level_pct);
-        return st.level_pct >= 0 ? fmt("livello %.0f%%", st.level_pct) : string("livello non disponibile");
     });
     sp::rowValue(l, "Costo per km", []() { const auto st = fuel::stats(); return st.has_cost ? fmt("%.3f \xE2\x82\xAC/km", st.eur_per_km) : string("serve il prezzo"); });
     sp::rowValue(l, "Spesa del mese", []() { return fmt("%.2f \xE2\x82\xAC", fuel::stats().month_eur); });
@@ -595,10 +728,23 @@ void page_fuel() {
         return string("Litri stimati = aumento del livello x capacit\xC3\xA0 del serbatoio (Abarth 595: 35 L). "
                       "I km si calcolano dalla velocit\xC3\xA0. I rifornimenti della simulazione restano separati.");
     });
+
+    sp::section(l, "CALCOLO DEI CONSUMI");
+    sp::rowValue(l, "Fonte", []() { return string(trip::sourceName(trip::snapshot().src)); });
+    sp::rowToggle(l, "Calibrazione automatica", []() { return trip::snapshot().auto_cal; },
+                  [](bool on) { trip::setAutoCalibration(on); });
+    sp::rowStepper(l, "Correzione", []() { return fmt("%+.0f%%", (trip::snapshot().cal - 1.0f) * 100.0f); },
+                   []() { trip::setCalibration(trip::snapshot().cal - 0.01f); },
+                   []() { trip::setCalibration(trip::snapshot().cal + 0.01f); });
+    sp::rowInfo(l, []() {
+        return string("Il motore non comunica i litri: il consumo si stima da giri, pressione collettore, temperatura "
+                      "aria e sonda lambda. A ogni rifornimento la correzione si regola da sola confrontando i litri "
+                      "stimati con quelli scesi nel serbatoio. Se il consumo ti sembra alto o basso, correggilo qui.");
+    });
 }
 
 // =========================================================== ORDINE PAGINE
-const char* const kDataPageNames[page_order::kData] = {"GUIDA", "TEMPERATURE", "PRESSIONI", "ELETTRICO", "PERSONALE"};
+const char* const kDataPageNames[page_order::kData] = {"GUIDA", "TEMPERATURE", "PRESSIONI", "ELETTRICO", "PERSONALE", "CONSUMI"};
 
 void page_order_edit();
 lv_obj_t* g_order_btns[page_order::kData][3] = {};   ///< solo per i test: occhio, su, giu'
@@ -1188,7 +1334,7 @@ const Cat kCats[] = {
     {"Display", page_display},
     {"Unit\xC3\xA0 di misura", page_unita},
     {"Allarmi", page_allarmi},
-    {"Rifornimenti", page_fuel},
+    {"Consumi e rifornimenti", page_fuel},
     {"Diagnostica ECU", page_dtc},
     {"Data e ora", page_data},
     {"MicroSD e log", page_sd},
@@ -1240,6 +1386,14 @@ bool debugScrollBottom() {
     lv_obj_scroll_to_y(l, lv_obj_get_scroll_y(l) + lv_obj_get_scroll_bottom(l), LV_ANIM_OFF);
     return true;
 }
+void openFuel(int counter) {
+    sp::popAll();
+    showPage(Page::Setup);
+    page_fuel();
+    if (counter == kOpenEco) page_eco();
+    else if (counter >= 0) page_trip_counter(counter);
+}
+
 void debugOpen(int n) {
     sp::popAll();
     if (n >= 0 && n < static_cast<int>(sizeof(kCats) / sizeof(kCats[0]))) kCats[n].open();

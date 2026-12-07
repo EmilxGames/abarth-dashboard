@@ -132,6 +132,13 @@ bool dec_fuel_rail_pressure_kpa(const uint8_t* d, size_t n, float& out) {
     return true;
 }
 
+// Flusso aria MAF g/s (PID 0110): (256A+B)/100.
+bool dec_maf_gs(const uint8_t* d, size_t n, float& out) {
+    if (n < 2) return false;
+    out = ((d[0] << 8) | d[1]) / 100.0f;
+    return true;
+}
+
 // Portata carburante L/h (PID 015E): 2 byte, formula raw/20.
 bool dec_fuel_rate_lh(const uint8_t* d, size_t n, float& out) {
     if (n < 2) return false;
@@ -248,8 +255,13 @@ const PidSpec kStandardPids[] = {
     },
     {
         "Portata carburante", data::Metric::FuelRateLh, "L/h",
-        "015E", 0x41, 0x5E, 1, 2, 500,
-        dec_fuel_rate_lh,
+        "015E", 0x41, 0x5E, 1, 2, 0,
+        dec_fuel_rate_lh, /*is_priority=*/true,   // consumi: la centralina del T-Jet lo fornisce
+    },
+    {
+        "Flusso aria MAF", data::Metric::MafGs, "g/s",
+        "0110", 0x41, 0x10, 1, 2, 0,
+        dec_maf_gs, /*is_priority=*/true,
     },
     {
         "Temp. carburante", data::Metric::FuelTempC, "°C",

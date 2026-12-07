@@ -448,6 +448,12 @@ bool ObdManager::pollOnce() {
             fail_count_.fetch_add(1);
             fail_count++;
 
+            if (resp.no_data && !s.supported) {
+                // riprova dopo il cooldown di un PID gia' noto come assente: basta un NO DATA
+                data::store().markNotSupported(spec.metric);
+                fail_count = 0;
+                return true;
+            }
             if (resp.no_data) {
                 // L'ECU ha risposto "NO DATA": il PID non e' realmente supportato.
                 // Marca come non supportato solo dopo parecchi tentativi per
@@ -634,22 +640,8 @@ bool ObdManager::pollOnce() {
         }
     }
 
-    // --- Consumo L/100km calcolato ---
-    // Formula: consumo = (portata_L_h / velocita_km_h) * 100
-    // Valido solo se abbiamo sia portata che velocita' > 0.
-    {
-        auto rate = data::store().get(data::Metric::FuelRateLh);
-        auto spd  = data::store().get(data::Metric::Speed);
-        if (rate.valid() && spd.valid() && spd.value > 1.0f) {
-            float l100 = (rate.value / spd.value) * 100.0f;
-            if (l100 >= 0.0f && l100 < 100.0f) {  // sanity check
-                data::store().set(data::Metric::FuelConsumptionL100, l100);
-            }
-        } else if (rate.valid() && (!spd.valid() || spd.value <= 1.0f)) {
-            // A veicolo fermo il consumo e' "infinito" -> mostriamo 0 o lo nascondiamo
-            data::store().set(data::Metric::FuelConsumptionL100, 0.0f);
-        }
-    }
+    // Il consumo L/100km lo calcola il computer di bordo (config/trip_computer)
+    // per tutte le sorgenti, anche senza PID 5E.
 
     return active_stream_ && active_stream_->isConnected();
 }

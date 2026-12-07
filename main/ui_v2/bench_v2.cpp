@@ -55,7 +55,7 @@ void ev(lv_event_t* e) {
 
 void task(void*) {
     vTaskDelay(pdMS_TO_TICKS(12000));
-    const Page pages[] = {Page::Guida, Page::Temperature, Page::Pressioni, Page::Elettrico, Page::Personale};
+    const Page pages[] = {Page::Guida, Page::Temperature, Page::Pressioni, Page::Elettrico, Page::Personale, Page::Consumi};
     const char* names[] = {"GUIDA", "TEMPERATURE", "PRESSIONI", "ELETTRICO", "PERSONALE"};
     float t = 0;
     for (int i = 0; i < 5; ++i) {

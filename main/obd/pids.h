@@ -55,7 +55,7 @@ struct PidSpec {
 /* === PID standard OBDII (Mode 01) ---------------------------------------- */
 
 extern const PidSpec kStandardPids[];
-inline constexpr size_t kStandardPidsCount = 19;
+inline constexpr size_t kStandardPidsCount = 20;
 
 /* === PID custom Abarth/Fiat (Mode 22) ------------------------------------ */
 

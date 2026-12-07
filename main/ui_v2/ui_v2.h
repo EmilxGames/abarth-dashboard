@@ -16,7 +16,7 @@ namespace abarth::ui_v2 {
 void build();
 
 /// Pagine della barra in basso
-enum class Page : uint8_t { Guida = 0, Temperature, Pressioni, Elettrico, Personale, Setup, Count };
+enum class Page : uint8_t { Guida = 0, Temperature, Pressioni, Elettrico, Personale, Consumi, Setup, Count };
 
 /// Mostra una pagina (da chiamare nel task LVGL)
 void showPage(Page p);

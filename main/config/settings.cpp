@@ -35,6 +35,7 @@ constexpr const char* kKeyLon          = "geo_lon";
 constexpr const char* kKeyAlOnScreen   = "al_screen";
 constexpr const char* kKeyAlInSetup    = "al_setup";
 constexpr const char* kKeyTank         = "tank_l";
+constexpr const char* kKeyFuelReserve  = "fuel_res";
 constexpr const char* kKeyRefuelThr    = "rf_thr";
 constexpr const char* kKeyRedline      = "redline";
 constexpr const char* kKeyBootFail     = "boot_fail";
@@ -182,6 +183,8 @@ bool init() {
         g_settings.alerts_in_setup = load_u8(kKeyAlInSetup, 0) != 0;
         const uint8_t tl = load_u8(kKeyTank, 35);
         g_settings.tank_liters = (tl >= 15 && tl <= 120) ? tl : 35;
+        const uint8_t fr = load_u8(kKeyFuelReserve, 2);
+        g_settings.fuel_reserve_x2 = fr <= 10 ? fr : 2;
         const uint8_t rt = load_u8(kKeyRefuelThr, 8);
         g_settings.refuel_threshold_pct = (rt >= 4 && rt <= 30) ? rt : 8;
         const uint32_t rl = load_u32(kKeyRedline, 6200);
@@ -193,6 +196,12 @@ bool init() {
     g_settings.auto_connect = load_u8(kKeyAutoConnect, g_settings.auto_connect ? 1 : 0) != 0;
     g_settings.demo_mode    = load_u8(kKeyDemoMode, g_settings.demo_mode ? 1 : 0) != 0;
     g_settings.debug_mode   = load_u8(kKeyDebugMode, g_settings.debug_mode ? 1 : 0) != 0;
+    // la Simulazione si usa solo con la Modalita' debug (cosi' la mostra l'interruttore):
+    // una simulazione rimasta attiva senza debug si spegne, altrimenti girerebbe nascosta
+    if (g_settings.demo_mode && !g_settings.debug_mode) {
+        g_settings.demo_mode = false;
+        save_u8(kKeyDemoMode, 0);
+    }
     g_settings.saved_dongle_mac = load_str(kKeyDongleMac);
     g_settings.saved_wifi_ssid  = load_str(kKeyWifiSsid);
     g_settings.saved_wifi_pass  = load_str(kKeyWifiPass);
@@ -333,6 +342,11 @@ void setLocation(int16_t lat_x100, int16_t lon_x100) {
 void setAlertsOnScreen(bool on) {
     g_settings.alerts_onscreen = on;
     save_u8(kKeyAlOnScreen, on ? 1 : 0);
+}
+
+void setFuelReserveX2(int v) {
+    g_settings.fuel_reserve_x2 = static_cast<uint8_t>(v < 0 ? 0 : v > 10 ? 10 : v);
+    save_u8(kKeyFuelReserve, g_settings.fuel_reserve_x2);
 }
 
 void setTankLiters(uint8_t l) {

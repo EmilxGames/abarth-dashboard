@@ -99,6 +99,7 @@ private:
     void handleReceivedMessageCan1(const twai_message_t& msg);
     void handleReceivedMessageCan2(const twai_message_t& msg);
     bool sendNextObdQuery();
+    void obdPidFailed();   ///< il PID in attesa non ha risposto
     bool installCan1(twai_mode_t mode, gpio_num_t tx_pin, gpio_num_t rx_pin,
                      const twai_timing_config_t& t_config);
 
@@ -112,6 +113,10 @@ private:
     uint8_t current_pid_index_  = 0;
     int16_t obd_awaiting_pid_   = -1;  ///< PID in attesa di risposta (solo task CAN 1)
     int64_t last_rpm_us_        = 0;   ///< ultimo RPM ricevuto (solo task CAN 1)
+    int64_t last_obd_ok_us_     = 0;   ///< ultima risposta OBD positiva
+    int8_t  obd_awaiting_idx_   = -1;  ///< indice in kObdCanPids del PID in attesa
+    uint8_t pid_fails_[16]      = {};  ///< risposte mancate di fila per PID
+    int64_t pid_skip_until_us_[16] = {};  ///< PID saltato fino a (senza risposta)
 };
 
 CanManager& can();

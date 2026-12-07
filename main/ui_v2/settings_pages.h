@@ -8,6 +8,10 @@ void build(lv_obj_t* host, int32_t w, int32_t h);
 void update(int64_t now_ms);
 /// true se e' aperta una sottopagina (lo swipe tra pagine resta disattivato)
 bool inSubPage();
+/// Apre Impostazioni > Consumi e rifornimenti (e il contatore 0..3 se >= 0)
+/// counter: contatore da aprire, kOpenEco per la guida a risparmio
+constexpr int kOpenEco = 99;
+void openFuel(int counter = -1);
 /// Chiude tutte le sottopagine (torna all'elenco categorie)
 void closeSubPages();
 /// Lista scorrevole delle categorie (benchmark)

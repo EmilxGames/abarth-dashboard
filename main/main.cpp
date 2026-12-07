@@ -16,6 +16,7 @@
 #include "config/auto_brightness.h"
 #include "config/connection.h"
 #include "config/fuel_log.h"
+#include "config/trip_computer.h"
 #include "config/notify_log.h"
 #include "config/settings.h"
 #include "config/warmup_manager.h"
@@ -274,6 +275,8 @@ extern "C" void app_main(void) {
     abarth::brightness::start();
     // Rifornimenti: livello carburante filtrato, rilevamento e registro
     abarth::fuel::start();
+    // Computer di bordo: consumi, contatori persistenti, autonomia
+    abarth::trip::start();
 
     // Avvio completo: azzera il contatore (la UI v2 lo azzera anche dopo 10 s)
     abarth::settings::setBootFailCount(0);

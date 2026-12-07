@@ -10,6 +10,17 @@ namespace abarth::ui_v2::page_order {
 
 Order defaults() { return Order{}; }
 
+bool migrateV1(const uint8_t* b, size_t size, Order& out) {
+    if (size != 8 || b[0] != 1) return false;
+    out = defaults();
+    out.order[0] = b[1];
+    out.order[1] = 5;
+    for (int i = 1; i < 5; ++i) out.order[i + 1] = b[1 + i];
+    out.hidden = b[6] & 0x1F;
+    out.reserved = 0;
+    return validate(out);
+}
+
 bool validate(Order& o) {
     bool ok = o.version == kVersion && o.reserved == 0;
     bool seen[kData] = {};
@@ -66,12 +77,18 @@ constexpr const char* TAG = "page_order";
 
 Order load() {
     Order o;
-    size_t sz = sizeof(o);
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READONLY, &h) == ESP_OK) {
-        const esp_err_t err = nvs_get_blob(h, kKey, &o, &sz);
+        uint8_t raw[16];
+        size_t rsz = sizeof(raw);
+        const esp_err_t err = nvs_get_blob(h, kKey, raw, &rsz);
         nvs_close(h);
-        if (err == ESP_OK && sz == sizeof(o)) {
+        if (err == ESP_OK && rsz == 8) {
+            if (migrateV1(raw, rsz, o)) { ESP_LOGI(TAG, "ordine pagine v1 convertito (aggiunta CONSUMI)"); return o; }
+            return defaults();
+        }
+        if (err == ESP_OK && rsz == sizeof(o)) {
+            std::memcpy(&o, raw, sizeof(o));
             if (!validate(o)) ESP_LOGW(TAG, "ordine pagine non valido: uso quello predefinito");
             return o;
         }

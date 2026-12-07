@@ -2,24 +2,28 @@
 /**
  * @file page_order.h
  * @brief Ordine e visibilita' delle pagine dati della UI Moderno (GUIDA,
- *        TEMPERATURE, PRESSIONI, ELETTRICO, PERSONALE). IMPOSTAZIONI non fa
+ *        TEMPERATURE, PRESSIONI, ELETTRICO, PERSONALE, CONSUMI). IMPOSTAZIONI non fa
  *        parte dell'elenco: resta sempre ultima. Salvato in NVS (versionato).
  */
+#include <cstddef>
 #include <cstdint>
 
 namespace abarth::ui_v2::page_order {
 
-constexpr int kData = 5;              ///< pagine dati (indici 0..4 come ui_v2::Page)
-constexpr uint8_t kVersion = 1;
+constexpr int kData = 6;              ///< pagine dati (indici 0..5 come ui_v2::Page)
+constexpr uint8_t kVersion = 2;       ///< 2: aggiunta CONSUMI (5)
 
 struct Order {
     uint8_t version = kVersion;
-    uint8_t order[kData] = {0, 1, 2, 3, 4};   ///< posizione -> pagina
+    uint8_t order[kData] = {0, 5, 1, 2, 3, 4};   ///< posizione -> pagina (CONSUMI dopo GUIDA)
     uint8_t hidden = 0;                       ///< bit = pagina nascosta
     uint8_t reserved = 0;
 };
 
 Order defaults();
+/// Converte l'ordine salvato dalla versione 1 (5 pagine, 8 byte): CONSUMI
+/// entra dopo la prima pagina, il resto resta com'era. false se non e' v1.
+bool migrateV1(const uint8_t* blob, size_t size, Order& out);
 /// Corregge dati non coerenti (non una permutazione, tutte nascoste...);
 /// ritorna true se erano gia' validi
 bool validate(Order& o);

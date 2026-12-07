@@ -99,6 +99,7 @@ struct Settings {
     bool         alerts_in_setup  = false;  ///< mostra gli avvisi anche dentro le Impostazioni
     // --- Rifornimenti (config/fuel_log) ---
     uint8_t      tank_liters = 35;          ///< capacita' serbatoio (Abarth 595: 35 L)
+    uint8_t      fuel_reserve_x2 = 2;       ///< riserva esclusa dall'autonomia, in mezzi litri (2 = 1 L)
     uint8_t      refuel_threshold_pct = 8;  ///< aumento minimo del livello per rilevare un rifornimento
     uint16_t     redline_rpm  = 6200;  ///< UI Moderno: giri da cui la barra diventa rossa
     /// Texture di sfondo.
@@ -203,6 +204,8 @@ void setLocation(int16_t lat_x100, int16_t lon_x100);
 void setAlertsOnScreen(bool on);
 void setAlertsInSetup(bool on);
 void setTankLiters(uint8_t l);
+/// Riserva esclusa dall'autonomia, in mezzi litri (0..10 = 0..5 L)
+void setFuelReserveX2(int v);
 void setRefuelThreshold(uint8_t pct);
 void setRedlineRpm(uint16_t rpm);
 

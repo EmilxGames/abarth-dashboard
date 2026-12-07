@@ -16,6 +16,7 @@
 
 #include "config/notify_log.h"
 #include "config/settings.h"
+#include "config/trip_computer.h"
 #include "data/data_store.h"
 #include "storage/sd_card_manager.h"
 
@@ -176,6 +177,7 @@ void step() {
     const uint16_t lv10 = static_cast<uint16_t>(g_level * 10 + 0.5f);
     const auto& s = settings::current();
     bool refuel = false;
+    float used_l = -1;
     Refuel e;
     {
         std::lock_guard<std::mutex> l(g_mx);
@@ -193,6 +195,14 @@ void step() {
             e.liters_x10 = static_cast<uint16_t>(liters * 10 + 0.5f);
             e.price_milli = p.price_milli;
             e.km_x10 = p.km_x10;
+            // litri scesi nel serbatoio dal pieno precedente (per la calibrazione del computer di bordo)
+            {
+                Ring* r = g_ring[k];
+                if (r->count > 0) {
+                    const Refuel& prev = r->e[(r->head + kMax - 1) % kMax];
+                    if (prev.level_after > e.level_before) used_l = (prev.level_after - e.level_before) / 100.0f * s.tank_liters;
+                }
+            }
             push_locked(k, e);
             p.km_x10 = 0;
             p.stable_x10 = lv10;
@@ -205,6 +215,7 @@ void step() {
         }
     }
     if (refuel) {
+        trip::onRefuel(used_l);
         char m[160];
         std::snprintf(m, sizeof(m), "Circa %.1f L (da %u%% a %u%%). Correggi o aggiungi il prezzo: Impostazioni > Rifornimenti.",
                       e.liters_x10 / 10.0f, e.level_before, e.level_after);
@@ -300,10 +311,25 @@ int addManual(float liters) {
         push_locked(k, e);
     }
     g_dirty.fetch_or((1 | 4) << k);
+    trip::onRefuel(-1);   // litri non misurati dal livello: azzera solo "Dal rifornimento"
     return 0;
 }
 
 void debugOverrideLevel(float pct) { g_override = pct; }
+
+float levelPct() {
+    std::lock_guard<std::mutex> l(g_mx);
+    return g_level;
+}
+
+void setPriceMilli(uint32_t milli) {
+    const int k = cur();
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        g_p[k].price_milli = std::min<uint32_t>(milli, 9999);
+    }
+    g_dirty.fetch_or(4 << k);
+}
 
 uint32_t lastPriceMilli() {
     std::lock_guard<std::mutex> l(g_mx);

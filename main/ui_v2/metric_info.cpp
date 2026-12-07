@@ -30,6 +30,13 @@ const MetricInfo kCatalog[] = {
     {Metric::FuelInjectionTiming, "ANTICIPO",    "Anticipo iniezione",        Kind::Plain,    "deg", 1, -20, 40, N, N},
     {Metric::EthanolPct,          "ETANOLO",     "Percentuale etanolo",       Kind::Plain,    "%",   0, 0, 100, N, N},
     {Metric::DistanceSinceClear,  "KM DA RESET", "Km dall'ultimo reset DTC",  Kind::Plain,    "km",  0, 0, 10000, N, N},
+    {Metric::FuelFlowLh,          "CONSUMO ORA", "Consumo orario (calcolato)",Kind::Plain,    "L/h", 1, 0, 30, N, N},
+    {Metric::TankLiters,          "LITRI",       "Litri nel serbatoio",       Kind::Plain,    "L",   1, 0, 35, 5, N},
+    {Metric::RangeKm,             "AUTONOMIA",   "Autonomia stimata",         Kind::Plain,    "km",  0, 0, 600, 60, N},
+    {Metric::JourneyAvgL100,      "MEDIA VIAGGIO","Consumo medio del viaggio",Kind::Plain,    "L/100",1, 0, 20, N, N},
+    {Metric::TripAvgL100,         "MEDIA PARZ.", "Consumo medio parziale",    Kind::Plain,    "L/100",1, 0, 20, N, N},
+    {Metric::TotalAvgL100,        "MEDIA TOT.",  "Consumo medio totale",      Kind::Plain,    "L/100",1, 0, 20, N, N},
+    {Metric::MafGs,               "MAF",         "Flusso aria (MAF)",         Kind::Plain,    "g/s", 1, 0, 150, N, N},
 };
 }  // namespace
 

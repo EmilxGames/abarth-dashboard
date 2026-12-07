@@ -41,6 +41,14 @@ enum class Metric : uint8_t {
     FuelInjectionTiming, ///< angolo iniezione ° (PID 015D, raro)
     EthanolPct,          ///< % etanolo carburante (PID 0152, Flex)
     DistanceSinceClear,  ///< km percorsi da reset DTC (PID 0131)
+    // --- Computer di bordo (config/trip_computer) ---
+    MafGs,               ///< flusso aria g/s (PID 0110, se presente)
+    FuelFlowLh,          ///< portata carburante calcolata L/h (fonte migliore)
+    TankLiters,          ///< litri nel serbatoio (livello x capacita')
+    RangeKm,             ///< autonomia km (consumo recente)
+    JourneyAvgL100,      ///< media del Viaggio L/100km
+    TripAvgL100,         ///< media del Parziale L/100km
+    TotalAvgL100,        ///< media totale L/100km
     Count_            ///< sentinel, non rimuovere
 };
 

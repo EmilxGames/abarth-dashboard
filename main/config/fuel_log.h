@@ -50,8 +50,12 @@ void update(int idx, const Refuel& r);
 void remove(int idx);
 /// Rifornimento aggiunto a mano (livello attuale come "dopo"); ritorna l'indice (0)
 int addManual(float liters);
+/// Livello attuale filtrato (%, < 0 = non disponibile); leggero
+float levelPct();
 /// Ultimo prezzo al litro inserito (x1000)
 uint32_t lastPriceMilli();
+/// Prezzo al litro attuale (x1000): usato per i prossimi rifornimenti e per il costo dei consumi
+void setPriceMilli(uint32_t milli);
 /// Solo test: livello forzato (%) al posto di quello OBD; < 0 = disattivato
 void debugOverrideLevel(float pct);
 

@@ -24,8 +24,13 @@ constexpr uint8_t kObdCanPids[] = {
     0x5C, // Temp. Olio Motore (se supportato)
     0x2F, // Livello Carburante %
     0x24, // Sonda Lambda / AFR (Equivalence Ratio)
+    0x10, // Flusso aria MAF (consumi; il T-Jet di solito non lo ha)
+    0x5E, // Portata carburante (consumi; raro sui benzina)
 };
 constexpr size_t kObdCanPidsCount = sizeof(kObdCanPids) / sizeof(kObdCanPids[0]);
+static_assert(kObdCanPidsCount <= 16, "aggiorna pid_fails_ in can_manager.h");
+constexpr int     kObdPidMaxFails  = 3;          ///< risposte mancate di fila prima di saltare il PID
+constexpr int64_t kObdPidSkipUs    = 60000000;   ///< PID senza risposta: riprovato dopo 60 s
 
 // Politica di trasmissione sul C-CAN (vedi revisione C2/C3/M1)
 constexpr int64_t  kSilenceStopTxUs     = 3000000;  ///< 3 s senza frame ricevuti: stop TX
@@ -258,8 +263,14 @@ bool CanManager::transmit(uint8_t bus_idx, uint32_t id, bool extd, const uint8_t
 }
 
 bool CanManager::sendNextObdQuery() {
-    const uint8_t pid = kObdCanPids[current_pid_index_];
-    current_pid_index_ = (current_pid_index_ + 1) % kObdCanPidsCount;
+    // salta i PID a cui la centralina non risponde (riprovati dopo un minuto)
+    const int64_t now_us = esp_timer_get_time();
+    size_t idx = current_pid_index_;
+    for (size_t n = 0; n < kObdCanPidsCount && pid_skip_until_us_[idx] > now_us; ++n) idx = (idx + 1) % kObdCanPidsCount;
+    if (pid_skip_until_us_[idx] > now_us) return false;
+    const uint8_t pid = kObdCanPids[idx];
+    current_pid_index_ = (idx + 1) % kObdCanPidsCount;
+    obd_awaiting_idx_ = static_cast<int8_t>(idx);
 
     // Richiesta FISICA alla sola centralina motore (0x7E0 -> risposta 0x7E8),
     // non funzionale a 0x7DF: non disturba le altre centraline.
@@ -268,6 +279,17 @@ bool CanManager::sendNextObdQuery() {
     if (!transmit(0, kObdRequestId, false, q_data, 8)) return false;
     obd_awaiting_pid_ = pid;
     return true;
+}
+
+void CanManager::obdPidFailed() {
+    const int i = obd_awaiting_idx_;
+    if (i < 0 || i >= static_cast<int>(kObdCanPidsCount)) return;
+    // conta solo se la centralina risponde agli altri PID (a quadro spento non risponde a nessuno)
+    if (esp_timer_get_time() - last_obd_ok_us_ > 2000000) return;
+    if (++pid_fails_[i] >= kObdPidMaxFails) {
+        pid_fails_[i] = 0;
+        pid_skip_until_us_[i] = esp_timer_get_time() + kObdPidSkipUs;
+    }
 }
 
 void CanManager::handleReceivedMessageCan1(const twai_message_t& msg) {
@@ -286,11 +308,16 @@ void CanManager::handleReceivedMessageCan1(const twai_message_t& msg) {
     if (id == kObdResponseId && !extd) {
         // Risposta negativa 03 7F 01 NRC: il PID non e' supportato, libera la richiesta
         if (dlc >= 3 && d[1] == 0x7F && d[2] == 0x01) {
+            obdPidFailed();
             obd_awaiting_pid_ = -1;
         }
         if (dlc >= 3 && d[1] == 0x41) { // Service 01 Response
             const uint8_t pid = d[2];
-            if (pid == obd_awaiting_pid_) obd_awaiting_pid_ = -1;
+            if (pid == obd_awaiting_pid_) {
+                obd_awaiting_pid_ = -1;
+                if (obd_awaiting_idx_ >= 0) pid_fails_[obd_awaiting_idx_] = 0;
+                last_obd_ok_us_ = esp_timer_get_time();
+            }
             const uint8_t* val = &d[3];
             const size_t vlen = (dlc >= 3) ? (dlc - 3) : 0;
 
@@ -345,6 +372,16 @@ void CanManager::handleReceivedMessageCan1(const twai_message_t& msg) {
                 case 0x2F: // Livello Carburante (%)
                     if (vlen >= 1) {
                         store.set(data::Metric::FuelLevelPct, val[0] * 100.0f / 255.0f);
+                    }
+                    break;
+                case 0x10: // Flusso aria MAF (g/s)
+                    if (vlen >= 2) {
+                        store.set(data::Metric::MafGs, ((val[0] << 8) | val[1]) / 100.0f);
+                    }
+                    break;
+                case 0x5E: // Portata carburante (L/h)
+                    if (vlen >= 2) {
+                        store.set(data::Metric::FuelRateLh, ((val[0] << 8) | val[1]) / 20.0f);
                     }
                     break;
                 case 0x5C: // Temperatura Olio Motore (°C)
@@ -630,6 +667,7 @@ void CanManager::runCan1() {
         // 4. Query OBD fisiche, una alla volta, max 20 Hz
         if (normal_mode && !in_bus_off && bus_[0].state.load() == CanState::Running) {
             if (obd_awaiting_pid_ >= 0 && (now_us - query_sent_us) >= kObdReplyTimeoutUs) {
+                obdPidFailed();
                 obd_awaiting_pid_ = -1;  // timeout: si passa al PID successivo
             }
             if (obd_awaiting_pid_ < 0 && (now_us - last_query_us) >= kObdMinIntervalUs) {
