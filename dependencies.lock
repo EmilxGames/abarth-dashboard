@@ -226,6 +226,6 @@ direct_dependencies:
 - h2zero/esp-nimble-cpp
 - idf
 - lvgl/lvgl
-manifest_hash: cce3070a60af21053c129d6d24a45b3647241579aa445e2e3e386c608a19c63d
+manifest_hash: f9f88cfc024084904ab4aab1987db7874f8f661a65e824e0f970690566214bfe
 target: esp32p4
 version: 2.0.0
