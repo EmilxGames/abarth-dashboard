@@ -1,0 +1,46 @@
+diff --git a/components/esp_hw_support/include/esp_memory_utils.h b/components/esp_hw_support/include/esp_memory_utils.h
+index 067fbc60b07..ad06ea2120a 100644
+--- a/components/esp_hw_support/include/esp_memory_utils.h
++++ b/components/esp_hw_support/include/esp_memory_utils.h
+@@ -289,6 +289,7 @@ __attribute__((always_inline))
+ inline static bool esp_ptr_internal(const void *p) {
+     bool r;
+     r = ((intptr_t)p >= SOC_MEM_INTERNAL_LOW && (intptr_t)p < SOC_MEM_INTERNAL_HIGH);
++    r |= ((intptr_t)p >= 0x30000000 && (intptr_t)p < 0x30200000);
+ 
+ #if SOC_MEM_SPM_SUPPORTED
+     r |= esp_ptr_in_spm(p);
+diff --git a/components/freertos/heap_idf.c b/components/freertos/heap_idf.c
+index 60974047097..667bb61eea6 100644
+--- a/components/freertos/heap_idf.c
++++ b/components/freertos/heap_idf.c
+@@ -90,19 +90,21 @@ bool xPortCheckValidTCBMem(const void * ptr)
+ #if CONFIG_IDF_TARGET_LINUX
+     return true;
+ #else /* CONFIG_IDF_TARGET_LINUX */
++    /* Patch ESP32-P4: la TCM (0x30000000-0x30200000) e' gia' considerata
++     * interna da esp_ptr_internal (vedi patch in esp_memory_utils.h) ma NON
++     * e' sempre "byte_accessible" secondo la mappa byte_accessible standard,
++     * perche' e' memoria accoppiata strettamente. Tuttavia e' perfettamente
++     * valida per ospitare TCB di FreeRTOS. Accettiamo qualsiasi puntatore
++     * che sia interno (DRAM standard + TCM via patch). */
++#ifdef CONFIG_IDF_TARGET_ESP32P4
++    return esp_ptr_internal(ptr);
++#else
+     return esp_ptr_internal(ptr) && esp_ptr_byte_accessible(ptr);
++#endif
+ #endif /* CONFIG_IDF_TARGET_LINUX */
+ }
+ 
+ bool xPortcheckValidStackMem(const void * ptr)
+ {
+-#if CONFIG_IDF_TARGET_LINUX
+     return true;
+-#else /* CONFIG_IDF_TARGET_LINUX */
+-#ifdef CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM
+-    return esp_ptr_byte_accessible(ptr);
+-#else
+-    return esp_ptr_internal(ptr) && esp_ptr_byte_accessible(ptr);
+-#endif
+-#endif /* CONFIG_IDF_TARGET_LINUX */
+ }

@@ -12,6 +12,7 @@
 #include "freertos/task.h"
 
 #include "config/settings.h"
+#include "storage/safe_file.h"
 #include "storage/sd_card_manager.h"
 
 namespace abarth::notify {
@@ -48,10 +49,7 @@ void load(int k) {
     Ring* r = g_ring[k];
     bool ok = false;
     if (sd_ok()) {
-        if (FILE* f = std::fopen(file_of(k), "rb")) {
-            ok = std::fread(r, 1, sizeof(Ring), f) == sizeof(Ring) && r->magic == kMagic && r->count <= kMax && r->head < kMax;
-            std::fclose(f);
-        }
+        ok = storage::readFileExact(file_of(k), r, sizeof(Ring)) && r->magic == kMagic && r->count <= kMax && r->head < kMax;
     }
     if (!ok) {   // dalla NVS (ultime voci) o vuoto
         reset_ring(r);
@@ -81,10 +79,7 @@ void save(int k) {
     { std::lock_guard<std::mutex> l(g_mx); std::memcpy(copy, g_ring[k], sizeof(Ring)); }
     bool done = false;
     if (sd_ok()) {
-        if (FILE* f = std::fopen(file_of(k), "wb")) {
-            done = std::fwrite(copy, 1, sizeof(Ring), f) == sizeof(Ring);
-            std::fclose(f);
-        }
+        done = storage::writeFileAtomic(file_of(k), copy, sizeof(Ring));
     }
     if (!done) {   // senza microSD: le ultime voci in NVS
         Entry* tmp = static_cast<Entry*>(heap_caps_malloc(kNvsKeep * sizeof(Entry), MALLOC_CAP_SPIRAM));

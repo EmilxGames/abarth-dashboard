@@ -24,7 +24,7 @@ CONFIG_LV_DEF_REFR_PERIOD=16
 CONFIG_LV_THEME_DEFAULT_TRANSITION_TIME=0
 CONFIG_LV_THEME_DEFAULT_GROW=n
 CONFIG_LV_USE_SYSMON=y
-CONFIG_LV_USE_PERF_MONITOR=y
+# CONFIG_LV_USE_PERF_MONITOR is not set
 CONFIG_LV_USE_LODEPNG=y
 CONFIG_LV_CACHE_DEF_SIZE=2097152
 CONFIG_LV_IMAGE_HEADER_CACHE_DEF_CNT=64
@@ -103,3 +103,16 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 # PNG image decoding for LVGL
 CONFIG_LV_USE_PNG=y
 
+
+# Aggiornamenti OTA: torna alla versione precedente se la nuova non si avvia
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Lampi del display durante le scritture in flash: gli interrupt del pannello
+# MIPI-DSI e del DMA devono restare attivi con la cache della flash ferma
+CONFIG_LCD_DSI_ISR_IRAM_SAFE=y
+CONFIG_DW_GDMA_ISR_IRAM_SAFE=y
+CONFIG_DW_GDMA_OBJ_DRAM_SAFE=y
+
+# Core dump nella partizione "coredump": i crash in auto lasciano traccia
+# (leggere con: idf.py coredump-info)
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y

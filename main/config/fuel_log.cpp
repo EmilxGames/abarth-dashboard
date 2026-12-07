@@ -18,6 +18,7 @@
 #include "config/settings.h"
 #include "config/trip_computer.h"
 #include "data/data_store.h"
+#include "storage/safe_file.h"
 #include "storage/sd_card_manager.h"
 
 namespace abarth::fuel {
@@ -43,7 +44,12 @@ struct Persist {
 std::mutex g_mx;
 Ring* g_ring[2] = {nullptr, nullptr};   // 0 reali, 1 simulati
 Persist g_p[2];
-std::atomic<uint8_t> g_dirty{0};        // bit0/1 registro, bit2/3 stato
+std::atomic<uint8_t> g_dirty{0};        // bit0/1 registro, bit2/3 stato (subito)
+// Stato cambiato durante la guida (km, livello che scende): in NVS solo a
+// motore spento o ogni 10 minuti, perche' ogni scrittura in flash ferma per un
+// attimo la cache e puo' far lampeggiare il display
+std::atomic<uint8_t> g_soft{0};         // bit0/1
+constexpr int64_t kSoftSaveMs = 600000;
 float g_win[kWin];
 int g_wn = 0, g_wi = 0;
 int64_t g_last_sample_ms = 0;
@@ -62,10 +68,7 @@ void load(int k) {
     Ring* r = g_ring[k];
     bool ok = false;
     if (storage::sd().isMounted()) {
-        if (FILE* f = std::fopen(file_of(k), "rb")) {
-            ok = std::fread(r, 1, sizeof(Ring), f) == sizeof(Ring) && r->magic == kMagic && r->count <= kMax && r->head < kMax;
-            std::fclose(f);
-        }
+        ok = storage::readFileExact(file_of(k), r, sizeof(Ring)) && r->magic == kMagic && r->count <= kMax && r->head < kMax;
     }
     nvs_handle_t h;
     if (nvs_open("abarth_fuel", NVS_READONLY, &h) == ESP_OK) {
@@ -97,10 +100,7 @@ void save(int k, bool ring) {
         { std::lock_guard<std::mutex> l(g_mx); std::memcpy(copy, g_ring[k], sizeof(Ring)); }
         bool done = false;
         if (storage::sd().isMounted()) {
-            if (FILE* f = std::fopen(file_of(k), "wb")) {
-                done = std::fwrite(copy, 1, sizeof(Ring), f) == sizeof(Ring);
-                std::fclose(f);
-            }
+            done = storage::writeFileAtomic(file_of(k), copy, sizeof(Ring));
         }
         if (!done) {
             Refuel* tmp = static_cast<Refuel*>(heap_caps_malloc(kNvsKeep * sizeof(Refuel), MALLOC_CAP_SPIRAM));
@@ -156,6 +156,7 @@ void step() {
             g_km_acc -= add / 10.0;
             std::lock_guard<std::mutex> l(g_mx);
             g_p[k].km_x10 += add;
+            g_soft.fetch_or(1 << k);
         }
     }
     // livello: mediana degli ultimi ~21 campioni freschi (il galleggiante oscilla)
@@ -210,8 +211,7 @@ void step() {
         } else if (lv10 < p.stable_x10) {
             // il livello scende: nuovo livello stabile (le piccole risalite si ignorano)
             p.stable_x10 = lv10;
-            static int64_t last_save = 0;
-            if (now - last_save > 60000) { last_save = now; g_dirty.fetch_or(4 << k); }
+            g_soft.fetch_or(1 << k);
         }
     }
     if (refuel) {
@@ -225,12 +225,33 @@ void step() {
     }
 }
 
+/// Motore acceso: giri freschi e sopra il minimo
+bool engine_on(int64_t now) {
+    const auto r = data::store().get(data::Metric::Rpm);
+    return r.valid() && now - r.updated_ms < 3000 && r.value >= 300.0f;
+}
+
 void task(void*) {
-    int n = 0;
+    bool was_on = false;
+    int64_t off_since = -1, last_soft = esp_timer_get_time() / 1000;
     for (;;) {
         step();
-        // salvataggi fuori dai calcoli; lo stato dei km ogni 5 minuti
-        if (++n % 300 == 0) g_dirty.fetch_or(4 << cur());
+        // salvataggi fuori dai calcoli: lo stato della guida a motore spento
+        // (5 s senza giri, come il computer di bordo) o al massimo ogni 10 minuti
+        const int64_t now = esp_timer_get_time() / 1000;
+        bool flush_soft = now - last_soft >= kSoftSaveMs;
+        if (engine_on(now)) {
+            was_on = true;
+            off_since = -1;
+        } else if (was_on) {
+            if (off_since < 0) off_since = now;
+            if (now - off_since > 5000) { was_on = false; flush_soft = true; }
+        }
+        if (flush_soft) {
+            last_soft = now;
+            const uint8_t sft = g_soft.exchange(0);
+            for (int k = 0; k < 2; ++k) if (sft & (1 << k)) g_dirty.fetch_or(4 << k);
+        }
         const uint8_t d = g_dirty.exchange(0);
         for (int k = 0; k < 2; ++k) if (d & ((1 | 4) << k)) save(k, d & (1 << k));
         vTaskDelay(pdMS_TO_TICKS(1000));

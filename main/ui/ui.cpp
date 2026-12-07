@@ -1,3 +1,5 @@
+#include <esp_heap_caps.h>
+#include <new>
 #include "ui/ui.h"
 
 #include <lvgl.h>
@@ -166,10 +168,22 @@ struct MinimalStrip {
     bool        muted;
 };
 
-std::array<MinimalStrip, 24> g_mf_strips;
+// Allocate alla prima costruzione della UI, non come globali: la SRAM bassa
+// dove finiscono le variabili globali serve all'avvio prima dello scheduler
+// (vedi nota in main.cpp)
+using StripArray = std::array<MinimalStrip, 24>;
+StripArray& strips_alloc(StripArray*& p) {
+    if (!p) {
+        void* mem = heap_caps_calloc(1, sizeof(StripArray), MALLOC_CAP_SPIRAM);
+        p = mem ? new (mem) StripArray() : new StripArray();
+    }
+    return *p;
+}
+StripArray* g_mf_strips_p = nullptr;
+StripArray* g_custom_strips_p = nullptr;
+#define g_mf_strips (strips_alloc(g_mf_strips_p))
+#define g_custom_strips (strips_alloc(g_custom_strips_p))
 size_t g_mf_strip_count = 0;
-
-std::array<MinimalStrip, 24> g_custom_strips;
 size_t g_custom_strip_count = 0;
 lv_obj_t* g_t_custom = nullptr;
 lv_obj_t* g_tab_btn_custom = nullptr;

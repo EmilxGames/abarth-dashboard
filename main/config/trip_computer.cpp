@@ -17,6 +17,7 @@
 #include "config/fuel_log.h"
 #include "config/settings.h"
 #include "data/data_store.h"
+#include "storage/safe_file.h"
 #include "storage/sd_card_manager.h"
 
 namespace abarth::trip {
@@ -107,14 +108,16 @@ bool eco_valid(const EcoState& e) {
     return std::isfinite(e.saved_l[2]) && std::isfinite(e.acc.drive_s);
 }
 
+// Le copie lette (SD e NVS) stanno in PSRAM, non sulla pila: load() gira nel
+// task "main", che ha una pila piccola (allocata prima dello scheduler)
 void load_eco(int k) {
-    EcoState sd_s, nvs_s;
+    EcoState* tmp = static_cast<EcoState*>(heap_caps_malloc(2 * sizeof(EcoState), MALLOC_CAP_SPIRAM));
+    if (!tmp) { g_eco[k] = EcoState{}; return; }
+    EcoState& sd_s = tmp[0];
+    EcoState& nvs_s = tmp[1];
     bool sd_ok = false, nvs_ok = false;
     if (storage::sd().isMounted()) {
-        if (FILE* f = std::fopen(eco_file_of(k), "rb")) {
-            sd_ok = std::fread(&sd_s, 1, sizeof(EcoState), f) == sizeof(EcoState) && eco_valid(sd_s);
-            std::fclose(f);
-        }
+        sd_ok = storage::readFileExact(eco_file_of(k), &sd_s, sizeof(EcoState)) && eco_valid(sd_s);
     }
     nvs_handle_t h;
     if (nvs_open("abarth_trip", NVS_READONLY, &h) == ESP_OK) {
@@ -125,16 +128,17 @@ void load_eco(int k) {
     if (sd_ok && (!nvs_ok || sd_s.seq >= nvs_s.seq)) g_eco[k] = sd_s;
     else if (nvs_ok) g_eco[k] = nvs_s;
     else g_eco[k] = EcoState{};
+    heap_caps_free(tmp);
 }
 
 void load(int k) {
-    State sd_s, nvs_s;
+    State* tmp = static_cast<State*>(heap_caps_malloc(2 * sizeof(State), MALLOC_CAP_SPIRAM));
+    if (!tmp) { g_st[k] = State{}; return; }
+    State& sd_s = tmp[0];
+    State& nvs_s = tmp[1];
     bool sd_ok = false, nvs_ok = false;
     if (storage::sd().isMounted()) {
-        if (FILE* f = std::fopen(file_of(k), "rb")) {
-            sd_ok = std::fread(&sd_s, 1, sizeof(State), f) == sizeof(State) && valid(sd_s);
-            std::fclose(f);
-        }
+        sd_ok = storage::readFileExact(file_of(k), &sd_s, sizeof(State)) && valid(sd_s);
     }
     nvs_handle_t h;
     if (nvs_open("abarth_trip", NVS_READONLY, &h) == ESP_OK) {
@@ -149,6 +153,7 @@ void load(int k) {
         const uint32_t e = now_epoch();
         for (auto& c : g_st[k].c) c.start_epoch = e;
     }
+    heap_caps_free(tmp);
 }
 
 /// Salva la copia del registro k (sd e/o nvs); fuori dal mutex
@@ -164,14 +169,8 @@ void save(int k, bool to_sd, bool to_nvs) {
         e = g_eco[k];
     }
     if (to_sd && storage::sd().isMounted()) {
-        if (FILE* f = std::fopen(file_of(k), "wb")) {
-            std::fwrite(&s, 1, sizeof(State), f);
-            std::fclose(f);
-        }
-        if (FILE* f = std::fopen(eco_file_of(k), "wb")) {
-            std::fwrite(&e, 1, sizeof(EcoState), f);
-            std::fclose(f);
-        }
+        storage::writeFileAtomic(file_of(k), &s, sizeof(State));
+        storage::writeFileAtomic(eco_file_of(k), &e, sizeof(EcoState));
     }
     if (to_nvs) {
         nvs_handle_t h;

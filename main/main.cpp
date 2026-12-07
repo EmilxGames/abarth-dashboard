@@ -34,6 +34,7 @@
 #include "ui_v2/ui_v2.h"
 
 #include <esp_ota_ops.h>
+#include <esp_partition.h>
 #include <driver/gpio.h>
 
 static constexpr const char* TAG = "main";
@@ -54,6 +55,43 @@ static void heartbeat_task(void* /*arg*/) {
     }
 }
 
+/*
+ * Nota sulla RAM interna all'avvio (ESP32-P4 rev 1.x, ESP-IDF 5.4):
+ * prima che parta lo scheduler l'heap interno e' solo la SRAM bassa rimasta
+ * dopo codice IRAM, .data e .bss (circa 100 KB, fino a 0x4FF3AFC0). La SRAM
+ * alta (384 KB) si aggiunge solo dopo. Le allocazioni dell'avvio (esp_hosted,
+ * task di sistema, core dump, TCB del task idle) devono starci: ogni KB di
+ * variabili globali in piu' lo riduce, e quando non basta l'avvio si ferma in
+ * vApplicationGetIdleTaskMemory o esp_startup_start_app. Per questo i buffer
+ * grandi si allocano al primo uso (o in PSRAM), non come globali.
+ * Il margine si vede nella mappa: _heap_start_low piu' basso = piu' margine
+ * (dicembre 2026: 0x4FF1FC80; il boot loop compariva sopra ~0x4FF21500).
+ */
+
+/// Copia grezza della NVS negli ultimi 64 KB della partizione "storage"
+static void backup_nvs_before_erase(esp_err_t why) {
+    const esp_partition_t* nvs = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, nullptr);
+    const esp_partition_t* sto = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    if (!nvs || !sto || nvs->size > 0x10000 || sto->size < 0x10000) return;
+    const size_t dst = sto->size - 0x10000;
+    uint8_t* buf = static_cast<uint8_t*>(heap_caps_malloc(4096, MALLOC_CAP_DEFAULT));
+    if (!buf) return;
+    bool ok = esp_partition_erase_range(sto, dst, 0x10000) == ESP_OK;
+    for (size_t off = 0; ok && off < nvs->size; off += 4096)
+        ok = esp_partition_read(nvs, off, buf, 4096) == ESP_OK && esp_partition_write(sto, dst + off, buf, 4096) == ESP_OK;
+    heap_caps_free(buf);
+    DIAG("NVS illeggibile (%s): copia salvata a 0x%06lx (%s), poi cancellata", esp_err_to_name(why),
+         static_cast<unsigned long>(sto->address + dst), ok ? "ok" : "fallita");
+}
+
+static void log_nvs_usage() {
+    nvs_stats_t st = {};
+    if (nvs_get_stats(nullptr, &st) != ESP_OK || st.total_entries == 0) return;
+    const unsigned pct = static_cast<unsigned>(st.used_entries * 100 / st.total_entries);
+    DIAG("NVS: %u/%u voci usate (%u%%)", static_cast<unsigned>(st.used_entries), static_cast<unsigned>(st.total_entries), pct);
+    if (pct >= 80) ESP_LOGW(TAG, "NVS quasi piena (%u%%)", pct);
+}
+
 extern "C" void app_main(void) {
     // Tieni il pannello LCD (JD9165) in reset per tutta la prima fase di avvio
     // (~3 s di esp_hosted). Dopo un reset software (USB, OTA, panic) il pannello
@@ -71,10 +109,15 @@ extern "C" void app_main(void) {
     // Inizializza NVS (necessario per WiFi/BLE e impostazioni utente)
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+      // La NVS va cancellata per ripartire, ma prima se ne salva una copia
+      // grezza in fondo alla partizione "storage" (non usata): impostazioni,
+      // contatori e calibrazione restano recuperabili con esptool.
+      backup_nvs_before_erase(ret);
       ESP_ERROR_CHECK(nvs_flash_erase());
       ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    log_nvs_usage();
 
     DIAG("step: esp_hosted connect");
     esp_hosted_connect_to_slave();
@@ -280,6 +323,11 @@ extern "C" void app_main(void) {
 
     // Avvio completo: azzera il contatore (la UI v2 lo azzera anche dopo 10 s)
     abarth::settings::setBootFailCount(0);
+    DIAG("RAM interna: libera %u B, blocco max %u B, minimo storico %u B; PSRAM libera %u KB",
+         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
+         static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+         static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
     DIAG("*** app_main completato ***");
     // app_main returns, tasks continue running in background.
 }

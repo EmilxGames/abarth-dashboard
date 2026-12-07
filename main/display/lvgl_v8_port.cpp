@@ -50,9 +50,18 @@ static volatile bool s_use_ppa = false;
 static uint32_t s_ppa_fail_count = 0;
 static ppa_srm_rotation_angle_t s_ppa_angle = PPA_SRM_ROTATION_ANGLE_0;
 
-// Fast L1 SRAM scratchpad for tiled rotation (4 KB total, static in internal DRAM BSS)
-alignas(16) static uint16_t s_tile_in[32][32];
-alignas(16) static uint16_t s_tile_out[32][32];
+// Scratchpad in RAM interna per la rotazione a blocchi (4 KB), allocato al
+// primo uso: come globale occuperebbe la SRAM bassa che serve all'avvio
+// prima dello scheduler (vedi nota in main.cpp)
+static uint16_t (*s_tile_in)[32] = nullptr;
+static uint16_t (*s_tile_out)[32] = nullptr;
+static bool tiles_ready() {
+    if (!s_tile_in) {
+        s_tile_in = static_cast<uint16_t (*)[32]>(heap_caps_aligned_alloc(16, 32 * 32 * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        s_tile_out = static_cast<uint16_t (*)[32]>(heap_caps_aligned_alloc(16, 32 * 32 * sizeof(uint16_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    }
+    return s_tile_in && s_tile_out;
+}
 
 // Rotazione software (fallback se la PPA non e' disponibile).
 // Cache-blocked 32x32 con letture/scritture PSRAM sequenziali.
@@ -61,6 +70,7 @@ static void rotate_slice_16bpp(
     int w, int h, uint16_t rotate
 )
 {
+    if (!tiles_ready()) return;
     constexpr int BX = 32;
     constexpr int BY = 32;
 

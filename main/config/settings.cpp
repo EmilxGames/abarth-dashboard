@@ -4,6 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
+#include <esp_attr.h>
 #include <esp_log.h>
 #include <nvs_flash.h>
 
@@ -22,7 +23,6 @@ constexpr const char* kKeySpeedUnit   = "sunit";
 constexpr const char* kKeyPressureUnit = "punit";
 constexpr const char* kKeyUiTheme     = "uitheme";
 constexpr const char* kKeyUiStyle     = "ui_style";
-constexpr const char* kKeyUiV2Pending  = "ui_v2_pend";
 constexpr const char* kKeyUiAccent     = "ui_accent";
 constexpr const char* kKeyUiBackground = "ui_bg";
 constexpr const char* kKeyBrMode       = "br_mode";
@@ -38,7 +38,6 @@ constexpr const char* kKeyTank         = "tank_l";
 constexpr const char* kKeyFuelReserve  = "fuel_res";
 constexpr const char* kKeyRefuelThr    = "rf_thr";
 constexpr const char* kKeyRedline      = "redline";
-constexpr const char* kKeyBootFail     = "boot_fail";
 constexpr const char* kKeyBgTexture   = "bgtexture";
 constexpr const char* kKeyScreenOrient = "scrno";
 constexpr const char* kKeyDarkTheme   = "darkthm";
@@ -102,6 +101,12 @@ void save_u8(const char* key, uint8_t v) {
     }
 }
 
+/// Valore di un enum salvato: fuori intervallo (versione diversa, dato rovinato) = default
+uint8_t load_enum(const char* key, uint8_t def, uint8_t max) {
+    const uint8_t v = load_u8(key, def);
+    return v <= max ? v : def;
+}
+
 uint32_t load_u32(const char* key, uint32_t def) {
     uint32_t v = def;
     if (g_handle) {
@@ -156,9 +161,9 @@ bool init() {
         return false;
     }
     g_settings.brightness   = clamp_brightness(load_u8(kKeyBrightness, g_settings.brightness));
-    g_settings.temp_unit    = static_cast<TempUnit>(load_u8(kKeyTempUnit, static_cast<uint8_t>(g_settings.temp_unit)));
-    g_settings.speed_unit   = static_cast<SpeedUnit>(load_u8(kKeySpeedUnit, static_cast<uint8_t>(g_settings.speed_unit)));
-    g_settings.pressure_unit = static_cast<PressureUnit>(load_u8(kKeyPressureUnit, static_cast<uint8_t>(g_settings.pressure_unit)));
+    g_settings.temp_unit    = static_cast<TempUnit>(load_enum(kKeyTempUnit, static_cast<uint8_t>(g_settings.temp_unit), 1));
+    g_settings.speed_unit   = static_cast<SpeedUnit>(load_enum(kKeySpeedUnit, static_cast<uint8_t>(g_settings.speed_unit), 1));
+    g_settings.pressure_unit = static_cast<PressureUnit>(load_enum(kKeyPressureUnit, static_cast<uint8_t>(g_settings.pressure_unit), 2));
     g_settings.ui_theme     = UiTheme::MinimalFunctional;
     {
         const uint8_t st = load_u8(kKeyUiStyle, 0);
@@ -190,8 +195,8 @@ bool init() {
         const uint32_t rl = load_u32(kKeyRedline, 6200);
         g_settings.redline_rpm = (rl >= 3000 && rl <= 9000) ? static_cast<uint16_t>(rl) : 6200;
     }
-    g_settings.bg_texture   = static_cast<BgTexture>(load_u8(kKeyBgTexture, static_cast<uint8_t>(g_settings.bg_texture)));
-    g_settings.screen_orientation = static_cast<ScreenOrientation>(load_u8(kKeyScreenOrient, static_cast<uint8_t>(g_settings.screen_orientation)));
+    g_settings.bg_texture   = static_cast<BgTexture>(load_enum(kKeyBgTexture, static_cast<uint8_t>(g_settings.bg_texture), 5));
+    g_settings.screen_orientation = static_cast<ScreenOrientation>(load_enum(kKeyScreenOrient, static_cast<uint8_t>(g_settings.screen_orientation), 2));
     g_settings.dark_theme   = load_u8(kKeyDarkTheme, g_settings.dark_theme ? 1 : 0) != 0;
     g_settings.auto_connect = load_u8(kKeyAutoConnect, g_settings.auto_connect ? 1 : 0) != 0;
     g_settings.demo_mode    = load_u8(kKeyDemoMode, g_settings.demo_mode ? 1 : 0) != 0;
@@ -231,7 +236,7 @@ bool init() {
                                         (1U << static_cast<uint8_t>(abarth::data::Metric::OilTempC)) |
                                         (1U << static_cast<uint8_t>(abarth::data::Metric::CoolantTempC));
     g_settings.custom_tab_metrics_mask = load_u32(kKeyCustMask, kDefCustomMask);
-    g_settings.connection_mode = static_cast<ConnectionMode>(load_u8(kKeyConnMode, static_cast<uint8_t>(g_settings.connection_mode)));
+    g_settings.connection_mode = static_cast<ConnectionMode>(load_enum(kKeyConnMode, static_cast<uint8_t>(g_settings.connection_mode), 2));
     g_settings.can1_enabled = load_u8(kKeyCan1En, g_settings.can1_enabled ? 1 : 0) != 0;
     g_settings.can1_tx_pin = load_u8(kKeyCan1Tx, g_settings.can1_tx_pin);
     g_settings.can1_rx_pin = load_u8(kKeyCan1Rx, g_settings.can1_rx_pin);
@@ -380,15 +385,35 @@ void setRedlineRpm(uint16_t rpm) {
     save_u32(kKeyRedline, rpm);
 }
 
-uint8_t bootFailCount() { return load_u8(kKeyBootFail, 0); }
-void setBootFailCount(uint8_t n) { save_u8(kKeyBootFail, n); }
+// Contatore degli avvii falliti e "UI v2 in prova": nella RAM RTC, non in NVS.
+// Sopravvive a crash e watchdog (gli unici casi in cui serve) e si azzera
+// quando manca la corrente (un taglio di corrente non e' un crash). Cosi'
+// l'avvio non scrive nulla in flash: niente lampi del display.
+namespace {
+constexpr uint32_t kBootMagic = 0xB007CA75;
+RTC_NOINIT_ATTR uint32_t s_boot_magic;
+RTC_NOINIT_ATTR uint8_t s_boot_fail;
+RTC_NOINIT_ATTR uint8_t s_ui_v2_pending;
+void boot_state_check() {
+    if (s_boot_magic != kBootMagic) {
+        s_boot_magic = kBootMagic;
+        s_boot_fail = 0;
+        s_ui_v2_pending = 0;
+    }
+}
+}  // namespace
+
+uint8_t bootFailCount() { boot_state_check(); return s_boot_fail; }
+void setBootFailCount(uint8_t n) { boot_state_check(); s_boot_fail = n; }
 
 bool isUiV2Pending() {
-    return load_u8(kKeyUiV2Pending, 0) != 0;
+    boot_state_check();
+    return s_ui_v2_pending != 0;
 }
 
 void setUiV2Pending(bool pending) {
-    save_u8(kKeyUiV2Pending, pending ? 1 : 0);
+    boot_state_check();
+    s_ui_v2_pending = pending ? 1 : 0;
 }
 
 void setBgTexture(BgTexture texture) {
