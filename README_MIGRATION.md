@@ -1,5 +1,10 @@
 # Abarth Dashboard - Migration & Setup Guide
 
+> **Nota (dicembre 2026):** questo file è storico. Le istruzioni aggiornate
+> per compilare e flashare (ESP-IDF **5.4.5** con la patch in `tools/`) sono
+> nel [README](README.md).
+
+
 Questo file è stato generato per salvare le istruzioni discusse nella chat riguardo il passaggio da PlatformIO/Arduino a ESP-IDF nativo, e per spiegare come configurare il progetto su un nuovo computer (es. MacBook).
 
 ## 1. Trasferire il Progetto sul Mac
