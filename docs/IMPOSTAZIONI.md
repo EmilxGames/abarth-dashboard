@@ -111,7 +111,7 @@ promemoria, scheda del controllo e registro (`main/config/maint_log.*`).
 | + Registra un controllo | | scelta del liquido, poi la scheda del controllo |
 | Registro | | ultime 3 voci + "Tutto il registro" (fino a 120 a schermo; tutte nel CSV) |
 | Avviso a veicolo fermo | sì | popup quando un liquido è da controllare |
-| "Più tardi" ripropone | 1 giorno | da 1 ora a 7 giorni |
+| Ripeti dopo | 1 giorno | tempo dopo cui "Più tardi" ripropone il popup; da 1 ora a 7 giorni |
 | Cancella tutto il registro | | con conferma |
 
 **Pagina del liquido**: ultimo controllo (data, livello, colore, prossimo),

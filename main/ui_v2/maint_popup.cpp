@@ -202,5 +202,6 @@ void tick(int64_t now_ms) {
 
 bool isOpen() { return g_overlay != nullptr; }
 void debugShow() { show(); }
+void debugClose() { close(); }
 
 }  // namespace abarth::ui_v2::maint_popup

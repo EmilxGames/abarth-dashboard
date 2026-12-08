@@ -13,4 +13,6 @@ void tick(int64_t now_ms);
 bool isOpen();
 /// Solo test: mostra il popup subito (anche se nessun liquido e' scaduto)
 void debugShow();
+/// Solo test: chiude il popup senza "Piu' tardi"
+void debugClose();
 }

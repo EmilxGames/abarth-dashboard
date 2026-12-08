@@ -1071,7 +1071,7 @@ void page_maint() {
 
     sp::section(l, "PROMEMORIA");
     sp::rowToggle(l, "Avviso a veicolo fermo", []() { return maint::config().popup != 0; }, [](bool on) { maint::setPopup(on); });
-    sp::rowStepper(l, "\"Pi\xC3\xB9 tardi\" ripropone", []() { return fmt("dopo %s", snooze_text(maint::config().snooze_hours).c_str()); },
+    sp::rowStepper(l, "Ripeti dopo", []() { return snooze_text(maint::config().snooze_hours); },
                    []() {
                        const uint8_t h = maint::config().snooze_hours;
                        uint8_t nv = kSnooze[0];
@@ -1086,6 +1086,7 @@ void page_maint() {
                    });
     sp::rowInfo(l, []() {
         return string("L'avviso compare solo a veicolo fermo (all'accensione o a una sosta), mai mentre guidi. "
+                      "\"Pi\xC3\xB9 tardi\" lo ripropone dopo il tempo scelto in \"Ripeti dopo\". "
                       "Le scadenze di ogni liquido si cambiano toccandone il nome qui sopra.");
     });
 
