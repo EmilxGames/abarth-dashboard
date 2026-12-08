@@ -22,8 +22,13 @@ namespace abarth::maint {
 
 enum Fluid : uint8_t { Oil = 0, Coolant, Brake, kFluids };
 
-/// Livello letto sull'asta / sul serbatoio (prima di un eventuale rabbocco)
-enum class Level : uint8_t { Unknown = 0, BelowMin, Q1, Q2, Q3, Max, AboveMax, kCount };
+/// Livello letto sull'asta (olio) o tra le tacche MIN/MAX del serbatoio
+/// (refrigerante, freni), prima di un eventuale rabbocco.
+/// Olio: < MIN, MIN, 1/4, 2/4, 3/4, MAX, > MAX. Serbatoi: sotto MIN, al MIN,
+/// sopra MIN, a meta', vicino al MAX, al MAX, sopra MAX.
+enum class Level : uint8_t { Unknown = 0, BelowMin, AtMin, Q1, Q2, Q3, Max, AboveMax, kCount };
+/// Gravita' dell'ultimo controllo: livello basso non rabboccato
+enum class Alarm : uint8_t { None = 0, Low, Urgent };
 /// Esito del controllo
 enum class Result : uint8_t { NotChecked = 0, Ok, ToppedUp, kCount };
 /// Colore del liquido
@@ -59,6 +64,7 @@ struct Config {
     uint8_t  snooze_hours = 24;  ///< "Piu' tardi" lo ripropone dopo
     uint8_t  pad[2] = {};
     uint32_t snooze_until = 0;   ///< epoch fino a cui il popup tace
+    char     oil_type[32] = "";  ///< olio da usare per i rabbocchi (testo libero)
 };
 
 /// Stato di un liquido rispetto al suo promemoria
@@ -73,6 +79,7 @@ struct Due {
     bool     due = false;        ///< da controllare adesso
     Level    last_level = Level::Unknown;
     Color    last_color = Color::Unknown;
+    Alarm    alarm = Alarm::None;   ///< livello basso all'ultimo controllo e non rabboccato
 };
 
 struct Stats {
@@ -85,7 +92,11 @@ struct Stats {
 void init();
 
 const char* fluidName(Fluid f);
-const char* levelName(Level l);
+const char* levelName(Level l, Fluid f);
+/// Livello che fa scattare l'avviso (Urgent: al MIN o sotto; Low: appena sopra il MIN)
+Alarm alarmOf(const Check& c);
+/// Testo con l'olio da usare (impostato, o "quello indicato sul libretto")
+const char* topUpWhat(Fluid f);
 const char* colorName(Color c);
 /// true se per questo liquido ha senso il colore (olio e freni)
 bool hasColor(Fluid f);
@@ -94,6 +105,7 @@ Config config();
 void setRule(Fluid f, const Rule& r);
 void setPopup(bool on);
 void setSnoozeHours(uint8_t h);
+void setOilType(const char* txt);
 
 /// Registro, dal piu' recente (f = kFluids: tutti i liquidi)
 std::vector<Check> list(Fluid f = kFluids);
@@ -115,7 +127,8 @@ uint32_t estimatedOdoKm();
 /// Nuovo controllo con data, ora e km di adesso
 Check draft(Fluid f);
 
-/// Popup: true se c'e' almeno un liquido da controllare e non e' in pausa
+/// Popup: true se c'e' almeno un liquido da controllare (e non e' in pausa)
+/// o con livello basso (questo anche in pausa: solo una volta per accensione)
 bool popupWanted();
 /// "Piu' tardi": nessun popup per snooze_hours (o fino al prossimo avvio senza orologio)
 void snooze();

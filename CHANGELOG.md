@@ -17,6 +17,9 @@ Compilato; da provare sul display.
 - **Registro** su microSD (`manutenzione.bin` + `manutenzione.csv` per
   Excel), modificabile e cancellabile voce per voce; ml aggiunti in 12 mesi
   e consumo d'olio stimato ogni 1.000 km.
+- **Avvisi di livello basso**: livello al MIN o sotto senza rabbocco =
+  notifica critica e popup rosso "Rabbocco urgente" a ogni accensione finché
+  non si registra il rabbocco; "Olio da usare" impostabile.
 - **Popup "Controllo liquidi"** nella UI Moderno, solo a veicolo fermo e una
   volta per accensione, con "Più tardi" e "Registra controllo"; voce anche
   nel centro notifiche.

@@ -20,7 +20,7 @@ namespace abarth::maint {
 namespace {
 constexpr const char* TAG = "manutenzione";
 constexpr uint32_t kMagic = 0x4D4E5431;   // "MNT1"
-constexpr uint16_t kVersion = 1;
+constexpr uint16_t kVersion = 2;   // 2: livello AtMin, tipo d'olio
 constexpr int kNvsKeep = 20;              // senza microSD: ultimi 20 controlli
 constexpr const char* kFile = "/sdcard/manutenzione.bin";
 constexpr const char* kCsv = "/sdcard/manutenzione.csv";
@@ -77,6 +77,7 @@ void sanitize(Db* d) {
         c.note[kNoteLen - 1] = 0;
         if (c.fluid >= kFluids) c.fluid = Oil;
         if (c.level >= static_cast<uint8_t>(Level::kCount)) c.level = 0;
+        d->cfg.oil_type[sizeof(d->cfg.oil_type) - 1] = 0;
         if (c.result >= static_cast<uint8_t>(Result::kCount)) c.result = 0;
         if (c.color >= static_cast<uint8_t>(Color::kCount)) c.color = 0;
     }
@@ -115,7 +116,7 @@ size_t csv_write(const Db* d, char* buf, size_t cap) {
         const Result r = static_cast<Result>(c.result);
         put("%s;%s;%s;%s;%s;%u;%s;", dt, tm_, fluidName(static_cast<Fluid>(c.fluid)),
             r == Result::ToppedUp ? "Rabboccato" : r == Result::Ok ? "A livello" : "Non controllato",
-            levelName(static_cast<Level>(c.level)), r == Result::ToppedUp ? c.added_ml : 0u,
+            levelName(static_cast<Level>(c.level), static_cast<Fluid>(c.fluid)), r == Result::ToppedUp ? c.added_ml : 0u,
             colorName(static_cast<Color>(c.color)));
         if (c.odo_km) put("%u", static_cast<unsigned>(c.odo_km));
         put(";%u,%u;%s\r\n", static_cast<unsigned>(c.disp_km_x10 / 10), static_cast<unsigned>(c.disp_km_x10 % 10), note);
@@ -229,10 +230,36 @@ const char* fluidName(Fluid f) {
     }
 }
 
-const char* levelName(Level l) {
-    static const char* const k[] = {"-", "Sotto il MIN", "1/4", "2/4", "3/4", "MAX", "Sopra il MAX"};
+const char* levelName(Level l, Fluid f) {
+    static const char* const oil[] = {"-", "Sotto il MIN", "Al MIN", "1/4", "2/4", "3/4", "Al MAX", "Sopra il MAX"};
+    static const char* const tank[] = {"-", "Sotto il MIN", "Al MIN", "Sopra il MIN", "A met\xC3\xA0", "Vicino al MAX", "Al MAX", "Sopra il MAX"};
     const auto i = static_cast<unsigned>(l);
-    return i < sizeof(k) / sizeof(k[0]) ? k[i] : "-";
+    if (i >= sizeof(oil) / sizeof(oil[0])) return "-";
+    return f == Oil ? oil[i] : tank[i];
+}
+
+Alarm alarmOf(const Check& c) {
+    const auto r = static_cast<Result>(c.result);
+    if (r != Result::Ok) return Alarm::None;   // rabboccato (o non controllato): il livello letto e' quello di prima
+    const auto l = static_cast<Level>(c.level);
+    if (l == Level::BelowMin || l == Level::AtMin) return Alarm::Urgent;
+    if (l == Level::Q1) return Alarm::Low;
+    return Alarm::None;
+}
+
+const char* topUpWhat(Fluid f) {
+    static char buf[64];
+    switch (f) {
+        case Oil: {
+            const Config c = config();
+            if (c.oil_type[0]) std::snprintf(buf, sizeof(buf), "olio %s", c.oil_type);
+            else std::snprintf(buf, sizeof(buf), "l'olio indicato sul libretto");
+            return buf;
+        }
+        case Coolant: return "lo stesso liquido gi\xC3\xA0 presente (non mescolare tipi diversi)";
+        case Brake: return "liquido freni del tipo scritto sul tappo (di solito DOT 4)";
+        default: return "";
+    }
 }
 
 const char* colorName(Color c) {
@@ -261,6 +288,15 @@ void setRule(Fluid f, const Rule& r) {
 
 void setPopup(bool on) {
     { std::lock_guard<std::mutex> l(g_mx); if (!g_db) return; g_db->cfg.popup = on ? 1 : 0; }
+    mark_dirty();
+}
+
+void setOilType(const char* txt) {
+    {
+        std::lock_guard<std::mutex> l(g_mx);
+        if (!g_db) return;
+        std::snprintf(g_db->cfg.oil_type, sizeof(g_db->cfg.oil_type), "%s", txt ? txt : "");
+    }
     mark_dirty();
 }
 
@@ -374,13 +410,14 @@ Due due(Fluid f) {
             d.last_epoch = c.epoch;
             d.last_level = static_cast<Level>(c.level);
             d.last_color = static_cast<Color>(c.color);
+            d.alarm = alarmOf(c);
             if (now && c.epoch && now >= c.epoch) d.days_since = static_cast<int>((now - c.epoch) / 86400);
             // contatore Totale azzerato dopo il controllo: si conta da zero
             d.km_since = (km_now >= c.disp_km_x10 ? km_now - c.disp_km_x10 : km_now) / 10.0f;
             break;
         }
     }
-    if (!r.enabled) return d;
+    if (!r.enabled) return d;   // promemoria spento: l'avviso di livello basso resta
     d.by_days = r.every_days > 0;
     d.by_km = r.every_km > 0;
     if (!d.has_last) {   // mai controllato: da controllare subito
@@ -435,7 +472,10 @@ Stats stats(Fluid f) {
 }
 
 bool popupWanted() {
-    if (g_shown.load() || g_snoozed_boot.load()) return false;
+    if (g_shown.load()) return false;
+    // livello basso non rabboccato: sempre, anche con l'avviso spento o in pausa
+    for (int f = 0; f < kFluids; ++f) if (due(static_cast<Fluid>(f)).alarm != Alarm::None) return true;
+    if (g_snoozed_boot.load()) return false;
     Config c = config();
     if (!c.popup) return false;
     const uint32_t now = now_epoch();

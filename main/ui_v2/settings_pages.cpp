@@ -25,6 +25,7 @@
 #include "config/auto_brightness.h"
 #include "config/fuel_log.h"
 #include "config/maint_log.h"
+#include "config/notify_log.h"
 #include "config/trip_computer.h"
 #include "config/saved_links.h"
 #include "config/settings.h"
@@ -771,6 +772,8 @@ string thousands(uint32_t v) {
 string due_text(maint::Fluid f) {
     const auto r = maint::config().rule[f];
     const auto d = maint::due(f);
+    if (d.alarm == maint::Alarm::Urgent) return "LIVELLO AL MINIMO: rabbocca!";
+    if (d.alarm == maint::Alarm::Low) return "livello basso: rabbocca";
     if (!r.enabled) return d.has_last ? fmt("ultimo %s", day_date(d.last_epoch).c_str()) : string("promemoria spento");
     if (!d.has_last) return "mai registrato";
     if (d.due) {
@@ -787,7 +790,7 @@ string check_summary(const maint::Check& c) {
     const auto res = static_cast<maint::Result>(c.result);
     string t = res == maint::Result::ToppedUp ? fmt("+%u ml", c.added_ml)
              : res == maint::Result::Ok ? string("a livello") : string("non controllato");
-    if (c.level) t += fmt(" \xC2\xB7 %s", maint::levelName(static_cast<maint::Level>(c.level)));
+    if (c.level) t += fmt(" \xC2\xB7 %s", maint::levelName(static_cast<maint::Level>(c.level), static_cast<maint::Fluid>(c.fluid)));
     return t;
 }
 
@@ -802,11 +805,26 @@ void save_advice(const maint::Check& c) {
     const auto lv = static_cast<maint::Level>(c.level);
     const auto col = static_cast<maint::Color>(c.color);
     const auto res = static_cast<maint::Result>(c.result);
+    const auto fl = static_cast<maint::Fluid>(c.fluid);
+    const auto al = maint::alarmOf(c);
     string msg;
+    if (al != maint::Alarm::None) {
+        // avviso anche nel centro notifiche: urgente se al minimo o sotto
+        const string title = fmt("%s %s", al == maint::Alarm::Urgent ? "Rabbocco urgente:" : "Livello basso:", fluid_short(c.fluid));
+        const string body = fmt("%s %s all'ultimo controllo. Rabbocca il prima possibile con %s.",
+                                maint::fluidName(fl), al == maint::Alarm::Urgent ? "al minimo o sotto" : "appena sopra il minimo",
+                                maint::topUpWhat(fl));
+        notify::add(al == maint::Alarm::Urgent ? 2 : 1, title.c_str(), body.c_str());
+    }
     if (c.fluid == maint::Oil && col == maint::Color::Milky)
         msg = "Olio lattiginoso o con schiuma: pu\xC3\xB2 esserci acqua o liquido refrigerante nell'olio. Fallo vedere da un meccanico prima di fare strada.";
-    else if (lv == maint::Level::BelowMin && res != maint::Result::ToppedUp)
-        msg = fmt("%s sotto il minimo e non rabboccato: rabbocca prima di ripartire.", maint::fluidName(static_cast<maint::Fluid>(c.fluid)));
+    else if (al == maint::Alarm::Urgent)
+        msg = fmt("%s al minimo o sotto e non rabboccato. Rabbocca il prima possibile con %s%s. "
+                  "Finch\xC3\xA8 non lo fai il display te lo ricorda a ogni accensione.",
+                  maint::fluidName(fl), maint::topUpWhat(fl),
+                  fl == maint::Oil ? ", senza tirare il motore" : fl == maint::Brake ? " e fai controllare pastiglie e impianto" : "");
+    else if (al == maint::Alarm::Low)
+        msg = fmt("%s appena sopra il minimo: conviene rabboccare presto con %s.", maint::fluidName(fl), maint::topUpWhat(fl));
     else if (c.fluid == maint::Brake && (lv == maint::Level::BelowMin || res == maint::Result::ToppedUp))
         msg = "Il liquido freni cala soprattutto con le pastiglie consumate, o se c'\xC3\xA8 una perdita: fai controllare l'impianto.";
     else if (c.fluid == maint::Oil && col == maint::Color::Black)
@@ -856,10 +874,17 @@ void page_check_form(maint::Fluid f, int edit_idx) {
                       });
     });
 
-    sp::section(l, f == maint::Oil ? "LIVELLO SULL'ASTA (PRIMA DEL RABBOCCO)" : "LIVELLO NEL SERBATOIO (PRIMA)");
-    sp::rowSegment(l, "", {"< MIN", "1/4", "2/4", "3/4", "MAX", "> MAX"},
-                   [d]() { return static_cast<int>(d->level) - 1; },
-                   [d](int i) { d->level = static_cast<uint8_t>(i + 1); });
+    if (f == maint::Oil) {
+        sp::section(l, "LIVELLO SULL'ASTA (PRIMA DEL RABBOCCO)");
+        sp::rowSegment(l, "", {"< MIN", "MIN", "1/4", "2/4", "3/4", "MAX", "> MAX"},
+                       [d]() { return static_cast<int>(d->level) - 1; },
+                       [d](int i) { d->level = static_cast<uint8_t>(i + 1); }, 4);
+    } else {
+        sp::section(l, "LIVELLO TRA LE TACCHE MIN E MAX (PRIMA)");
+        sp::rowSegment(l, "", {"Sotto MIN", "Al MIN", "Sopra MIN", "A met\xC3\xA0", "Vicino MAX", "Al MAX", "Sopra MAX"},
+                       [d]() { return static_cast<int>(d->level) - 1; },
+                       [d](int i) { d->level = static_cast<uint8_t>(i + 1); }, 3);
+    }
 
     sp::section(l, "RABBOCCO");
     sp::rowSegment(l, "", {"Niente, a livello", "Rabboccato"},
@@ -941,7 +966,7 @@ void page_fluid(maint::Fluid f) {
     sp::rowValue(l, maint::hasColor(f) ? "Livello \xC2\xB7 colore" : "Livello", [f]() {
         const auto d = maint::due(f);
         if (!d.has_last) return string("-");
-        string t = maint::levelName(d.last_level);
+        string t = maint::levelName(d.last_level, f);
         if (maint::hasColor(f) && d.last_color != maint::Color::Unknown) t += fmt(" \xC2\xB7 %s", maint::colorName(d.last_color));
         return t;
     });
@@ -958,6 +983,12 @@ void page_fluid(maint::Fluid f) {
     sp::rowStepper(l, "Oppure ogni", [rule]() { const auto r = rule(); return r.every_km ? fmt("%s km", thousands(r.every_km).c_str()) : string("solo a tempo"); },
                    [f, rule]() { auto r = rule(); r.every_km = step_list(r.every_km, kKms, 10, -1); if (!r.every_days && !r.every_km) r.every_km = 300; maint::setRule(f, r); },
                    [f, rule]() { auto r = rule(); r.every_km = step_list(r.every_km, kKms, 10, +1); maint::setRule(f, r); });
+    if (f == maint::Oil) {
+        sp::rowNav(l, "Olio da usare", []() { const auto c = maint::config(); return c.oil_type[0] ? string(c.oil_type) : string("scrivilo qui"); }, []() {
+            sp::textInput("Olio da usare (es. 5W-40 ...)", maint::config().oil_type, false,
+                          [](const string& t) { maint::setOilType(t.c_str()); });
+        });
+    }
     sp::rowInfo(l, []() {
         return string("Vale la scadenza che arriva prima. I km sono quelli del contatore Totale del display "
                       "(dalla velocit\xC3\xA0), non della simulazione.");

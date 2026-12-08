@@ -130,12 +130,24 @@ registro del liquido.
 **Scheda del controllo** (nuovo o modifica di una voce): giorno e ora
 (predefiniti: adesso; ±1 giorno, ±15 min, mai nel futuro), km del cruscotto
 (stimati dall'ultimo inserito + km fatti da allora, modificabili con la
-tastiera), livello prima del rabbocco (sotto il MIN, 1/4, 2/4, 3/4, MAX,
+tastiera), livello prima del rabbocco (olio, sull'asta: sotto il MIN, MIN,
+1/4, 2/4, 3/4, MAX, sopra il MAX; refrigerante e freni, tra le tacche del
+serbatoio: sotto il MIN, al MIN, sopra il MIN, a metà, vicino al MAX, al MAX,
 sopra il MAX), rabbocco ("Niente, a livello" oppure "Rabboccato" con i ml:
 passi da 50 ml, 10 ml per i freni), colore (olio: chiaro, ambra, scuro, nero,
 lattiginoso; freni: chiaro, ambra, scuro), nota libera. Dopo il salvataggio
 un messaggio avvisa nei casi da non ignorare (olio lattiginoso, livello sotto
 il minimo non rabboccato, liquido freni calato o scuro, olio nero).
+
+**Livello basso.** Se l'ultimo controllo di un liquido dice "al MIN" o
+"sotto il MIN" senza rabbocco, l'avviso è **urgente**: notifica critica nel
+centro notifiche e popup rosso "Rabbocco urgente" a ogni accensione (a
+veicolo fermo), anche con l'avviso spento o in pausa, finché non si registra
+un controllo a livello o un rabbocco. "Appena sopra il MIN" (1/4 per l'olio)
+dà un avviso normale "Livello basso". Nella pagina dell'olio si può scrivere
+**Olio da usare** (testo libero, es. gradazione e specifica del libretto),
+che compare negli avvisi; per refrigerante e freni gli avvisi dicono di usare
+lo stesso liquido già presente / il tipo scritto sul tappo.
 
 Il **popup** compare nella UI Moderno solo a veicolo fermo (velocità ≤2 km/h
 da 5 s, oppure né velocità né giri: auto spenta o non collegata), almeno
