@@ -109,10 +109,32 @@ promemoria, scheda del controllo e registro (`main/config/maint_log.*`).
 |---|---|---|
 | Prossimi controlli | | per ogni liquido: "tra N giorni / km", "scaduto da…", "mai registrato"; tocco = pagina del liquido |
 | + Registra un controllo | | scelta del liquido, poi la scheda del controllo |
-| Registro | | ultime 3 voci + "Tutto il registro" (fino a 120 a schermo; tutte nel CSV) |
-| Avviso a veicolo fermo | sì | popup quando un liquido è da controllare |
+| Gomme | | Pressione, Battistrada (scadenze o avvisi), Montate; tocco = pagina Gomme |
+| + Registra controllo gomme | | apre la scheda del controllo gomme |
+| Registro liquidi | | ultime 3 voci + "Tutto il registro" (fino a 120 a schermo; tutte nel CSV) |
+| Avviso a veicolo fermo | sì | popup quando un liquido o le gomme sono da controllare (un solo popup per tutti) |
 | Ripeti dopo | 1 giorno | tempo dopo cui "Più tardi" ripropone il popup; da 1 ora a 7 giorni |
 | Cancella tutto il registro | | con conferma |
+
+**Pagina Gomme** (`main/config/tyre_log.*`): ultimo controllo (data, le 4
+ruote con pressione e battistrada, scadenze), **+ Aggiungi controllo**, gomme
+montate (tipo, misura, da quando), pressione consigliata anteriori/posteriori
+(da 1,0 a 4,0 bar, "non impostata" finché non la metti: senza, niente avvisi
+di gomma sgonfia), promemoria (Pressione ogni: 1 mese; Battistrada ogni: 3
+mesi oppure 5.000 km; Basso sotto: 3,0 mm estive e 4 stagioni, 4,0 mm
+invernali), registro gomme e cancellazione.
+
+**Scheda del controllo gomme**: giorno, ora, km del cruscotto; cosa hai
+misurato (Tutto / Pressione / Battistrada); pressione delle 4 ruote (passi di
+0,1 bar, "Tutte insieme" sposta tutte) e battistrada (passi di 0,5 mm);
+interventi (Gonfiate, Rotazione, Cambio stagione, Riparata, Nuove: anche più
+di uno); gomme montate; danni (Tagli o bolle, Usura irregolare, Chiodo) e
+nota. Le pressioni partono dalla consigliata. Con "Gonfiate" le pressioni
+scritte sono quelle trovate e non fanno scattare avvisi.
+
+Avvisi gomme: una ruota 0,3 bar sotto la consigliata = pressione bassa;
+0,5 bar sotto, oppure battistrada a 1,6 mm (minimo di legge) = urgente,
+popup rosso a ogni accensione finché non si registra un nuovo controllo.
 
 **Pagina del liquido**: ultimo controllo (data, livello, colore, prossimo),
 **+ Aggiungi controllo**, promemoria (Attivo; Ogni: da 1 settimana a 1 anno
@@ -226,6 +248,8 @@ Non sono più in NVS:
 | `/sdcard/notifiche.bin` | centro notifiche (campanella) | atomica |
 | `/sdcard/manutenzione.bin` | registro controlli liquidi, regole dei promemoria, "Più tardi" | atomica, solo dopo un tocco dell'utente |
 | `/sdcard/manutenzione.csv` | lo stesso registro leggibile (Excel: separatore `;`) | atomica, insieme al `.bin` |
+| `/sdcard/gomme.bin` | registro controlli gomme e impostazioni gomme | atomica, solo dopo un tocco dell'utente |
+| `/sdcard/gomme.csv` | lo stesso registro leggibile (Excel: separatore `;`) | atomica, insieme al `.bin` |
 | `*_sim.bin` | gli stessi file per la modalità simulazione, tenuti separati | atomica |
 | `/sdcard/logs/*.csv` | telemetria, una sessione per avvio, fflush+fsync ogni 5 s | continua |
 | `/sdcard/update.bin`, `/sdcard/firmware.bin` | firmware da installare | dopo l'installazione viene rinominato, così non si riapplica |

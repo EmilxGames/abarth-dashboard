@@ -498,6 +498,12 @@ void snooze() {
 
 void markShownThisBoot() { g_shown.store(true); }
 bool shownThisBoot() { return g_shown.load(); }
+bool snoozeActive() {
+    if (g_snoozed_boot.load()) return true;
+    const uint32_t now = now_epoch();
+    const Config c = config();
+    return now && c.snooze_until && now < c.snooze_until;
+}
 uint32_t revision() { return g_rev.load(); }
 bool onSd() { return g_on_sd; }
 

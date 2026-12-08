@@ -19,6 +19,7 @@
 #include "config/trip_computer.h"
 #include "config/notify_log.h"
 #include "config/maint_log.h"
+#include "config/tyre_log.h"
 #include "config/settings.h"
 #include "config/warmup_manager.h"
 #include "data/data_store.h"
@@ -323,6 +324,8 @@ extern "C" void app_main(void) {
     abarth::trip::start();
     // Manutenzione: registro controlli liquidi e promemoria (microSD)
     abarth::maint::init();
+    // Gomme: pressione, battistrada, interventi (stesso popup dei liquidi)
+    abarth::tyre::init();
 
     // Avvio completo: azzera il contatore (la UI v2 lo azzera anche dopo 10 s)
     abarth::settings::setBootFailCount(0);

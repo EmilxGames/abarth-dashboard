@@ -48,6 +48,10 @@ int32_t rowWidth();
 /// per riga (0 = tutti su una riga). get() < 0 = nessuno selezionato
 void rowSegment(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
                 std::function<int()> get, std::function<void(int)> set, int per_row = 0);
+/// Come rowSegment ma con piu' pulsanti accesi insieme: get_mask() = bit dei
+/// pulsanti accesi, toggle(i) al tocco del pulsante i
+void rowSegmentMulti(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+                     std::function<int()> get_mask, std::function<void(int)> toggle, int per_row = 0);
 /// Testo su piu' righe aggiornato periodicamente
 void rowInfo(lv_obj_t* list, TextFn text);
 /// Slider 0..100 (anteprima durante il trascinamento, commit al rilascio)

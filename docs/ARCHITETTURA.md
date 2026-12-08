@@ -109,6 +109,14 @@ freschi; un dato più vecchio di qualche secondo diventa `—`.
   accensione. La UI Classica non lo mostra.
 - `ui_v2/settings_pages.cpp` (sezione MANUTENZIONE) e `sp::rowSegment`
   (pulsanti di scelta affiancati, nuovo mattone di `sp_kit`).
+- `config/tyre_log.*`: gomme, stessa struttura di `maint_log` (300 voci in
+  PSRAM, `/sdcard/gomme.bin` + `gomme.csv`, NVS `abarth_tyre` solo senza SD).
+  Pressioni in centesimi di bar, battistrada in decimi di mm (0 = non
+  misurato). Due scadenze separate (pressione, battistrada) dall'ultimo
+  controllo con quella misura. Il popup, l'interruttore e il "Più tardi" sono
+  quelli di `maint_log` (`maint::snoozeActive()`, `maint::shownThisBoot()`):
+  `maint_popup` mostra liquidi e gomme insieme. `sp::rowSegmentMulti` per gli
+  interventi e i danni.
 
 ## Salvataggi e flash
 
@@ -122,7 +130,7 @@ lampeggiare di blu il display.
 | Eco (`eco.bin`) | sì | come sopra |
 | Rifornimenti | sì | stato "soft": a motore spento o ogni 10 min. Prima c'erano un salvataggio ogni 60 s e uno ogni 5 min |
 | Notifiche | sì | copia |
-| Manutenzione | sì, solo dopo un tocco | solo senza SD (regole + ultimi 20) |
+| Manutenzione e gomme | sì, solo dopo un tocco | solo senza SD (regole + ultimi 20) |
 | Impostazioni | | solo quando cambiano. Se il valore è uguale non si scrive |
 
 "Motore acceso" vuol dire un dato RPM più recente di 3 s e ≥300 giri.

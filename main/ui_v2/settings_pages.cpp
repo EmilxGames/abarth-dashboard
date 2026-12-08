@@ -25,6 +25,7 @@
 #include "config/auto_brightness.h"
 #include "config/fuel_log.h"
 #include "config/maint_log.h"
+#include "config/tyre_log.h"
 #include "config/notify_log.h"
 #include "config/trip_computer.h"
 #include "config/saved_links.h"
@@ -750,6 +751,10 @@ void page_fuel() {
 void page_maint();
 void page_fluid(maint::Fluid f);
 void page_check_form(maint::Fluid f, int edit_idx);
+void page_tyres();
+void page_tyre_form(int edit_idx);
+string tyre_due_p();
+string tyre_due_t();
 
 maint::Check* g_draft = nullptr;   ///< controllo in compilazione (in PSRAM)
 int g_draft_idx = -1;              ///< voce modificata (-1 = nuova)
@@ -1053,8 +1058,17 @@ void page_maint() {
                    [](int i) { async::postToUi([i]() { page_check_form(static_cast<maint::Fluid>(i), -1); }); });
     });
 
+    sp::section(l, "GOMME");
+    sp::rowNav(l, "Pressione", []() { return tyre_due_p(); }, []() { page_tyres(); });
+    sp::rowNav(l, "Battistrada", []() { return tyre_due_t(); }, []() { page_tyres(); });
+    sp::rowNav(l, "Montate", []() {
+        const auto c = tyre::config();
+        return c.season ? string(tyre::seasonName(static_cast<tyre::Season>(c.season))) : string("indica quali");
+    }, []() { page_tyres(); });
+    sp::rowAction(l, "+ Registra controllo gomme", []() { page_tyre_form(-1); });
+
     const auto v = maint::list();
-    sp::section(l, "REGISTRO");
+    sp::section(l, "REGISTRO LIQUIDI");
     if (v.empty()) {
         sp::rowInfo(l, []() {
             return string("Ancora nessun controllo. Registra il primo per far partire i promemoria: "
@@ -1087,7 +1101,7 @@ void page_maint() {
     sp::rowInfo(l, []() {
         return string("L'avviso compare solo a veicolo fermo (all'accensione o a una sosta), mai mentre guidi. "
                       "\"Pi\xC3\xB9 tardi\" lo ripropone dopo il tempo scelto in \"Ripeti dopo\". "
-                      "Le scadenze di ogni liquido si cambiano toccandone il nome qui sopra.");
+                      "Le scadenze di ogni liquido si cambiano toccandone il nome qui sopra, quelle delle gomme toccando Pressione o Battistrada.");
     });
 
     sp::section(l, "");
@@ -1099,6 +1113,379 @@ void page_maint() {
         sp::rowAction(l, "Cancella tutto il registro", []() {
             sp::confirm("Cancella registro", "Cancellare tutti i controlli registrati? Non si pu\xC3\xB2 annullare.", "Cancella",
                         []() { maint::clearAll(); reopen_maint_then(nullptr); }, true);
+        }, true);
+    }
+}
+
+// =========================================================== GOMME
+// Pressione, battistrada, interventi: promemoria, scheda del controllo e
+// registro (config/tyre_log). Popup e "Piu' tardi" in comune con i liquidi.
+void page_tyres();
+void page_tyre_form(int edit_idx);
+
+tyre::Check* g_tdraft = nullptr;   ///< controllo gomme in compilazione (in PSRAM)
+int g_tdraft_idx = -1;
+int g_tmode = 0;                   ///< 0 pressione e battistrada, 1 solo pressione, 2 solo battistrada
+
+/// 230 -> "2,3"; 235 -> "2,35"
+string bar_txt(uint16_t cb) {
+    if (!cb) return "-";
+    if (cb % 10 == 0) return fmt("%u,%u", cb / 100u, cb / 10u % 10u);
+    return fmt("%u,%02u", cb / 100u, cb % 100u);
+}
+string mm_txt(uint8_t x10) { return x10 ? fmt("%u,%u mm", x10 / 10u, x10 % 10u) : string("-"); }
+
+string tyre_due_p() {
+    const auto d = tyre::due();
+    const auto r = tyre::config().pressure;
+    if (d.p_alarm == tyre::Alarm::Urgent) return fmt("%s MOLTO BASSA", tyre::wheelName(static_cast<tyre::Wheel>(d.p_worst)));
+    if (d.p_alarm == tyre::Alarm::Low) return fmt("%s bassa: gonfia", tyre::wheelName(static_cast<tyre::Wheel>(d.p_worst)));
+    if (!r.enabled) return d.p_has ? fmt("ultima %s", day_date(d.last_p.epoch).c_str()) : string("promemoria spento");
+    if (!d.p_has) return "mai registrata";
+    if (d.p_due) {
+        if (d.p_by_days && d.p_days_left <= 0) return d.p_days_left == 0 ? string("da controllare oggi") : fmt("scaduto da %d gg", -d.p_days_left);
+        return fmt("scaduto da %.0f km", -d.p_km_left);
+    }
+    string t;
+    if (d.p_by_days) t = d.p_days_left == 1 ? string("domani") : fmt("tra %d giorni", d.p_days_left);
+    if (d.p_by_km) t += (t.empty() ? string("tra ") : string(" \xC2\xB7 ")) + fmt("%.0f km", d.p_km_left);
+    return t.empty() ? string("-") : t;
+}
+
+string tyre_due_t() {
+    const auto d = tyre::due();
+    const auto r = tyre::config().tread;
+    if (d.t_alarm == tyre::Alarm::Urgent) return "AL LIMITE: da cambiare";
+    if (d.t_alarm == tyre::Alarm::Low) return fmt("basso: %s", mm_txt(d.t_min_x10).c_str());
+    if (!r.enabled) return d.t_has ? fmt("ultimo %s", day_date(d.last_t.epoch).c_str()) : string("promemoria spento");
+    if (!d.t_has) return "mai registrato";
+    if (d.t_due) {
+        if (d.t_by_days && d.t_days_left <= 0) return d.t_days_left == 0 ? string("da controllare oggi") : fmt("scaduto da %d gg", -d.t_days_left);
+        return fmt("scaduto da %.0f km", -d.t_km_left);
+    }
+    string t;
+    if (d.t_by_days) t = d.t_days_left == 1 ? string("domani") : fmt("tra %d giorni", d.t_days_left);
+    if (d.t_by_km) t += (t.empty() ? string("tra ") : string(" \xC2\xB7 ")) + fmt("%s km", thousands(static_cast<uint32_t>(d.t_km_left)).c_str());
+    return t.empty() ? string("-") : t;
+}
+
+string tyre_summary(const tyre::Check& c) {
+    char acts[96];
+    tyre::actionsText(c.actions, acts, sizeof(acts));
+    string t = acts[0] ? string(acts) : string();
+    uint16_t pmin = 0, pmax = 0;
+    uint8_t tmin = 0;
+    for (int w = 0; w < tyre::kWheels; ++w) {
+        if (c.p_cbar[w]) { if (!pmin || c.p_cbar[w] < pmin) pmin = c.p_cbar[w]; if (c.p_cbar[w] > pmax) pmax = c.p_cbar[w]; }
+        if (c.tread_x10[w] && (!tmin || c.tread_x10[w] < tmin)) tmin = c.tread_x10[w];
+    }
+    if (pmin) {
+        if (!t.empty()) t += " \xC2\xB7 ";
+        t += pmin == pmax ? fmt("%s bar", bar_txt(pmin).c_str()) : fmt("%s-%s bar", bar_txt(pmin).c_str(), bar_txt(pmax).c_str());
+    }
+    if (tmin && t.size() < 24) { if (!t.empty()) t += " \xC2\xB7 "; t += mm_txt(tmin); }
+    if (c.damage) t += " \xC2\xB7 !";
+    return t.empty() ? string("controllo") : t;
+}
+
+void reopen_tyres() {
+    async::postToUi([]() { sp::popAll(); page_maint(); page_tyres(); });
+}
+
+/// Consigli e avvisi dopo il salvataggio
+void tyre_advice(const tyre::Check& c) {
+    const auto d = tyre::due();
+    string msg;
+    if (c.damage & tyre::DmgCuts)
+        msg = "Tagli o bolle sul fianco: la gomma pu\xC3\xB2 cedere all'improvviso. Falla vedere da un gommista prima di fare strada veloce.";
+    else if (d.t_alarm == tyre::Alarm::Urgent)
+        msg = fmt("Battistrada a %s: sei al minimo di legge (1,6 mm). Le gomme vanno cambiate, soprattutto con la pioggia frenano molto peggio.",
+                  mm_txt(d.t_min_x10).c_str());
+    else if (d.p_alarm == tyre::Alarm::Urgent)
+        msg = fmt("%s %s bar sotto la pressione consigliata: gonfiala il prima possibile e controlla che non ci sia una foratura lenta.",
+                  tyre::wheelName(static_cast<tyre::Wheel>(d.p_worst)), bar_txt(static_cast<uint16_t>(d.p_deficit_cbar)).c_str());
+    else if (d.p_alarm == tyre::Alarm::Low)
+        msg = fmt("%s un po' sgonfia (%s bar sotto la consigliata): gonfiala alla prima occasione.",
+                  tyre::wheelName(static_cast<tyre::Wheel>(d.p_worst)), bar_txt(static_cast<uint16_t>(d.p_deficit_cbar)).c_str());
+    else if (d.t_alarm == tyre::Alarm::Low)
+        msg = fmt("Battistrada a %s: comincia a pensare al cambio gomme.", mm_txt(d.t_min_x10).c_str());
+    else if (c.damage & tyre::DmgNail)
+        msg = "Chiodo o vite nel battistrada: non toglierlo, fai riparare la gomma da un gommista.";
+    else if (c.damage & tyre::DmgUneven)
+        msg = "Usura irregolare: di solito dipende da convergenza o pressioni sbagliate. Conviene far controllare l'assetto.";
+    if (d.p_alarm == tyre::Alarm::Urgent || d.t_alarm == tyre::Alarm::Urgent)
+        notify::add(2, "Gomme: intervento urgente", d.t_alarm == tyre::Alarm::Urgent ? "Battistrada al minimo di legge: cambia le gomme."
+                                                                                     : "Pressione molto bassa: gonfia e controlla le forature.");
+    else if (d.p_alarm == tyre::Alarm::Low || d.t_alarm == tyre::Alarm::Low)
+        notify::add(1, "Gomme", d.p_alarm == tyre::Alarm::Low ? "Pressione bassa: gonfia la gomma alla prima occasione." : "Battistrada basso.");
+    if (!msg.empty()) async::postToUi([msg]() { sp::message("Attenzione", msg); });
+}
+
+void page_tyre_form(int edit_idx) {
+    if (!g_tdraft) {
+        g_tdraft = static_cast<tyre::Check*>(heap_caps_malloc(sizeof(tyre::Check), MALLOC_CAP_SPIRAM));
+        if (!g_tdraft) return;
+    }
+    g_tdraft_idx = edit_idx;
+    if (edit_idx >= 0) {
+        const auto v = tyre::list();
+        if (edit_idx >= static_cast<int>(v.size())) return;
+        *g_tdraft = v[edit_idx];
+    } else {
+        *g_tdraft = tyre::draft();
+    }
+    tyre::Check* d = g_tdraft;
+    // valori da cui partire se si riaccende una misura spenta
+    static uint16_t s_p[tyre::kWheels];
+    static uint8_t s_t[tyre::kWheels];
+    {
+        const tyre::Check base = tyre::draft();
+        for (int w = 0; w < tyre::kWheels; ++w) {
+            s_p[w] = d->p_cbar[w] ? d->p_cbar[w] : base.p_cbar[w];
+            s_t[w] = d->tread_x10[w] ? d->tread_x10[w] : base.tread_x10[w];
+        }
+    }
+    bool hp = false, ht = false;
+    for (int w = 0; w < tyre::kWheels; ++w) { hp |= d->p_cbar[w] != 0; ht |= d->tread_x10[w] != 0; }
+    g_tmode = (hp && !ht) ? 1 : (!hp && ht) ? 2 : 0;
+    if (edit_idx < 0) {   // nuovo controllo: di solito si misura solo la pressione
+        g_tmode = tyre::due().t_due ? 0 : 1;
+        if (g_tmode == 1) for (auto& t : d->tread_x10) t = 0;
+    }
+
+    lv_obj_t* l = sp::push(edit_idx >= 0 ? "Modifica controllo gomme" : "Controllo gomme");
+    sp::rowStepper(l, "Giorno", [d]() { return day_date(d->epoch); },
+                   [d]() { if (d->epoch > 86400) d->epoch -= 86400; },
+                   [d]() {
+                       const uint32_t now = static_cast<uint32_t>(time(nullptr));
+                       if (d->epoch && d->epoch + 86400 <= now + 60) d->epoch += 86400;
+                   });
+    sp::rowStepper(l, "Ora", [d]() {
+        if (!d->epoch) return string("-");
+        const time_t t = d->epoch;
+        struct tm lt;
+        localtime_r(&t, &lt);
+        return fmt("%02d:%02d", lt.tm_hour, lt.tm_min);
+    }, [d]() { if (d->epoch > 900) d->epoch -= 900; }, [d]() { if (d->epoch) d->epoch += 900; });
+    sp::rowNav(l, "Km cruscotto", [d]() { return d->odo_km ? fmt("%s km", thousands(d->odo_km).c_str()) : string("inserisci"); }, [d]() {
+        sp::textInput("Km sul cruscotto", d->odo_km ? fmt("%u", static_cast<unsigned>(d->odo_km)) : string(""), false,
+                      [d](const string& s) {
+                          unsigned long v = 0;
+                          for (char ch : s) if (ch >= '0' && ch <= '9') v = v * 10 + (ch - '0');
+                          if (v <= 2000000) d->odo_km = static_cast<uint32_t>(v);
+                      });
+    });
+
+    sp::section(l, "COSA HAI MISURATO");
+    sp::rowSegment(l, "", {"Tutto", "Pressione", "Battistrada"}, []() { return g_tmode; }, [d](int i) {
+        g_tmode = i;
+        for (int w = 0; w < tyre::kWheels; ++w) {
+            if (d->p_cbar[w]) s_p[w] = d->p_cbar[w];
+            if (d->tread_x10[w]) s_t[w] = d->tread_x10[w];
+            d->p_cbar[w] = i == 2 ? 0 : s_p[w];
+            d->tread_x10[w] = i == 1 ? 0 : s_t[w];
+        }
+    });
+
+    sp::section(l, "PRESSIONE (BAR, A GOMME FREDDE)");
+    auto pstep = [d](int w, int delta) {
+        if (g_tmode == 2) return;
+        const int v = std::clamp(static_cast<int>(d->p_cbar[w]) + delta, 50, 450);
+        d->p_cbar[w] = static_cast<uint16_t>(v);
+        s_p[w] = d->p_cbar[w];
+    };
+    sp::rowStepper(l, "Tutte insieme", [d]() { return g_tmode == 2 ? string("-") : string("\xC2\xB1 0,1"); },
+                   [pstep]() { for (int w = 0; w < tyre::kWheels; ++w) pstep(w, -10); },
+                   [pstep]() { for (int w = 0; w < tyre::kWheels; ++w) pstep(w, +10); });
+    for (int w = 0; w < tyre::kWheels; ++w) {
+        sp::rowStepper(l, tyre::wheelName(static_cast<tyre::Wheel>(w)), [d, w]() {
+            if (!d->p_cbar[w]) return string("-");
+            const int rec = tyre::recommendedCbar(static_cast<tyre::Wheel>(w));
+            const int diff = rec ? static_cast<int>(d->p_cbar[w]) - rec : 0;
+            if (rec && diff <= -10) return fmt("%s bar (-%s)", bar_txt(d->p_cbar[w]).c_str(), bar_txt(static_cast<uint16_t>(-diff)).c_str());
+            return fmt("%s bar", bar_txt(d->p_cbar[w]).c_str());
+        }, [pstep, w]() { pstep(w, -10); }, [pstep, w]() { pstep(w, +10); });
+    }
+
+    sp::section(l, "BATTISTRADA (MM)");
+    for (int w = 0; w < tyre::kWheels; ++w) {
+        sp::rowStepper(l, tyre::wheelName(static_cast<tyre::Wheel>(w)), [d, w]() { return mm_txt(d->tread_x10[w]); },
+                       [d, w]() { if (g_tmode == 1) return; d->tread_x10[w] = static_cast<uint8_t>(std::max(5, d->tread_x10[w] - 5)); s_t[w] = d->tread_x10[w]; },
+                       [d, w]() { if (g_tmode == 1) return; d->tread_x10[w] = static_cast<uint8_t>(std::min(120, d->tread_x10[w] + 5)); s_t[w] = d->tread_x10[w]; });
+    }
+    sp::rowInfo(l, []() {
+        return string("Minimo di legge 1,6 mm. Consigliati almeno 3 mm per le estive e 4 mm per le invernali. "
+                      "Misura nella scanalatura pi\xC3\xB9 consumata.");
+    });
+
+    sp::section(l, "INTERVENTO (ANCHE PI\xC3\x99 DI UNO)");
+    sp::rowSegmentMulti(l, "", {"Gonfiate", "Rotazione", "Cambio stagione", "Riparata", "Nuove"},
+                        [d]() { return static_cast<int>(d->actions); },
+                        [d](int i) { d->actions ^= static_cast<uint8_t>(1u << i); }, 3);
+    sp::rowSegment(l, "Gomme montate", {"Estive", "Invernali", "4 stagioni"},
+                   [d]() { return static_cast<int>(d->season) - 1; },
+                   [d](int i) { d->season = static_cast<uint8_t>(i + 1); });
+
+    sp::section(l, "DANNI / NOTE");
+    sp::rowSegmentMulti(l, "", {"Tagli o bolle", "Usura irregolare", "Chiodo"},
+                        [d]() { return static_cast<int>(d->damage); },
+                        [d](int i) { d->damage ^= static_cast<uint8_t>(1u << i); });
+    sp::rowNav(l, "Nota", [d]() { return d->note[0] ? string(d->note) : string("aggiungi"); }, [d]() {
+        sp::textInput("Nota", d->note, false, [d](const string& s) { std::snprintf(d->note, sizeof(d->note), "%s", s.c_str()); });
+    });
+
+    sp::section(l, "");
+    sp::rowAction(l, edit_idx >= 0 ? "Salva modifiche" : "Salva nel registro", [d]() {
+        tyre::Check c = *d;
+        // la misura spenta non si salva
+        for (int w = 0; w < tyre::kWheels; ++w) {
+            if (g_tmode == 2) c.p_cbar[w] = 0;
+            if (g_tmode == 1) c.tread_x10[w] = 0;
+        }
+        if (g_tdraft_idx >= 0) tyre::update(g_tdraft_idx, c);
+        else tyre::add(c);
+        reopen_tyres();
+        tyre_advice(c);
+    });
+    if (edit_idx >= 0) {
+        sp::rowAction(l, "Elimina controllo", []() {
+            sp::confirm("Elimina", "Eliminare questo controllo dal registro gomme?", "Elimina", []() {
+                tyre::remove(g_tdraft_idx);
+                reopen_tyres();
+            }, true);
+        }, true);
+    }
+}
+
+/// Le 4 ruote dell'ultimo controllo, come sul popup (disegnate una volta)
+void tyre_grid(lv_obj_t* l) {
+    const auto d = tyre::due();
+    if (!d.p_has && !d.t_has) return;
+    const auto cfg = tyre::config();
+    constexpr int32_t kH = 116, kGap = 10, kPadX = 24;
+    lv_obj_t* row = sp::rowCustom(l, kH + 16);
+    if (!row) return;
+    const int32_t cw = (sp::rowWidth() - 2 * kPadX - 3 * kGap) / 4;
+    const uint8_t low = cfg.season == static_cast<uint8_t>(tyre::Season::Winter) ? cfg.low_winter_x10 : cfg.low_summer_x10;
+    for (int i = 0; i < tyre::kWheels; ++i) {
+        lv_obj_t* b = w::box(row, kPadX + i * (cw + kGap), 4, cw, kH, kTrack, 14);
+        const uint16_t p = d.last_p.p_cbar[i];
+        const uint16_t rec = tyre::recommendedCbar(static_cast<tyre::Wheel>(i));
+        const bool inflated = d.last_p.actions & tyre::ActInflated;
+        const int def = rec && p && !inflated ? rec - p : 0;
+        const uint32_t pc = def >= tyre::kUrgentCbar ? kCrit : def >= tyre::kLowCbar ? kWarn : kText;
+        const uint8_t t = d.last_t.tread_x10[i];
+        const uint32_t tc = t && t <= tyre::kLegalMinX10 ? kCrit : t && t < low ? kWarn : kSecondary;
+        if (pc != kText) { lv_obj_set_style_border_width(b, 2, 0); lv_obj_set_style_border_color(b, c(pc), 0); }
+        lv_obj_t* n = w::label(b, tyre::wheelShort(static_cast<tyre::Wheel>(i)), fontLabel(), kStaleText);
+        lv_obj_align(n, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_t* pv = w::label(b, bar_txt(p).c_str(), fontMedium(), pc);
+        lv_obj_align(pv, LV_ALIGN_CENTER, 0, 2);
+        lv_obj_t* tv = w::label(b, mm_txt(t).c_str(), fontLabel(), tc);
+        lv_obj_align(tv, LV_ALIGN_BOTTOM_MID, 0, -10);
+    }
+}
+
+constexpr uint16_t kRecSteps = 10;   ///< 0,1 bar
+
+void page_tyres() {
+    lv_obj_t* l = sp::push("Gomme");
+    sp::section(l, "ULTIMO CONTROLLO");
+    sp::rowValue(l, "Data", []() { const auto d = tyre::due(); return d.has_last ? date_time(d.last_epoch) : string("mai registrato"); });
+    tyre_grid(l);
+    sp::rowValue(l, "Pressione", []() { return tyre_due_p(); });
+    sp::rowValue(l, "Battistrada", []() { return tyre_due_t(); });
+    sp::rowAction(l, "+ Aggiungi controllo", []() { page_tyre_form(-1); });
+
+    sp::section(l, "GOMME MONTATE");
+    sp::rowNav(l, "Tipo", []() { return string(tyre::seasonName(static_cast<tyre::Season>(tyre::config().season))); }, []() {
+        sp::choice("Gomme montate", {"Estive", "Invernali", "4 stagioni"},
+                   []() { return static_cast<int>(tyre::config().season) - 1; },
+                   [](int i) { tyre::setSeason(static_cast<tyre::Season>(i + 1), false); });
+    });
+    sp::rowNav(l, "Misura", []() { const auto c = tyre::config(); return c.size[0] ? string(c.size) : string("scrivila qui"); }, []() {
+        sp::textInput("Misura (scritta sul fianco)", tyre::config().size, false, [](const string& t) { tyre::setSize(t.c_str()); });
+    });
+    sp::rowValue(l, "Montate", []() {
+        const auto c = tyre::config();
+        if (!c.mounted_epoch) return string("registra un cambio stagione");
+        const uint32_t now = tyre::draft().disp_km_x10;
+        const uint32_t km = now >= c.mounted_km_x10 ? (now - c.mounted_km_x10) / 10 : now / 10;
+        return fmt("%s \xC2\xB7 %s km fa", day_date(c.mounted_epoch).c_str(), thousands(km).c_str());
+    });
+
+    sp::section(l, "PRESSIONE CONSIGLIATA");
+    auto rec_row = [l](const char* name, bool front) {
+        sp::rowStepper(l, name, [front]() {
+            const auto c = tyre::config();
+            const uint16_t v = front ? c.rec_front_cbar : c.rec_rear_cbar;
+            return v ? fmt("%s bar", bar_txt(v).c_str()) : string("non impostata");
+        }, [front]() {
+            const auto c = tyre::config();
+            uint16_t f = c.rec_front_cbar, r = c.rec_rear_cbar;
+            uint16_t& v = front ? f : r;
+            v = v ? static_cast<uint16_t>(std::max(100, v - kRecSteps)) : 220;
+            tyre::setRecommended(f, r);
+        }, [front]() {
+            const auto c = tyre::config();
+            uint16_t f = c.rec_front_cbar, r = c.rec_rear_cbar;
+            uint16_t& v = front ? f : r;
+            v = v ? static_cast<uint16_t>(std::min(400, v + kRecSteps)) : 220;
+            tyre::setRecommended(f, r);
+        });
+    };
+    rec_row("Anteriori", true);
+    rec_row("Posteriori", false);
+    sp::rowInfo(l, []() {
+        return string("Metti i valori dell'etichetta sullo sportellino del carburante o del libretto, per la tua misura "
+                      "e il carico normale. Servono per gli avvisi di gomma sgonfia.");
+    });
+
+    sp::section(l, "PROMEMORIA");
+    sp::rowToggle(l, "Pressione", []() { return tyre::config().pressure.enabled != 0; },
+                  [](bool on) { auto r = tyre::config().pressure; r.enabled = on; tyre::setPressureRule(r); });
+    sp::rowStepper(l, "Ogni", []() { return days_text(tyre::config().pressure.every_days); },
+                   []() { auto r = tyre::config().pressure; r.every_days = step_list(r.every_days, kDays, 11, -1); if (!r.every_days && !r.every_km) r.every_days = 7; tyre::setPressureRule(r); },
+                   []() { auto r = tyre::config().pressure; r.every_days = step_list(r.every_days, kDays, 11, +1); tyre::setPressureRule(r); });
+    sp::rowToggle(l, "Battistrada", []() { return tyre::config().tread.enabled != 0; },
+                  [](bool on) { auto r = tyre::config().tread; r.enabled = on; tyre::setTreadRule(r); });
+    sp::rowStepper(l, "Ogni", []() { return days_text(tyre::config().tread.every_days); },
+                   []() { auto r = tyre::config().tread; r.every_days = step_list(r.every_days, kDays, 11, -1); if (!r.every_days && !r.every_km) r.every_days = 30; tyre::setTreadRule(r); },
+                   []() { auto r = tyre::config().tread; r.every_days = step_list(r.every_days, kDays, 11, +1); tyre::setTreadRule(r); });
+    sp::rowStepper(l, "Oppure ogni", []() { const auto r = tyre::config().tread; return r.every_km ? fmt("%s km", thousands(r.every_km).c_str()) : string("solo a tempo"); },
+                   []() { auto r = tyre::config().tread; r.every_km = step_list(r.every_km, kKms, 10, -1); if (!r.every_days && !r.every_km) r.every_km = 1000; tyre::setTreadRule(r); },
+                   []() { auto r = tyre::config().tread; r.every_km = step_list(r.every_km, kKms, 10, +1); tyre::setTreadRule(r); });
+    sp::rowStepper(l, "Basso sotto (estive)", []() { return mm_txt(tyre::config().low_summer_x10); },
+                   []() { const auto c = tyre::config(); tyre::setLowTread(static_cast<uint8_t>(std::max<int>(20, c.low_summer_x10 - 5)), c.low_winter_x10); },
+                   []() { const auto c = tyre::config(); tyre::setLowTread(static_cast<uint8_t>(std::min<int>(60, c.low_summer_x10 + 5)), c.low_winter_x10); });
+    sp::rowStepper(l, "Basso sotto (invernali)", []() { return mm_txt(tyre::config().low_winter_x10); },
+                   []() { const auto c = tyre::config(); tyre::setLowTread(c.low_summer_x10, static_cast<uint8_t>(std::max<int>(20, c.low_winter_x10 - 5))); },
+                   []() { const auto c = tyre::config(); tyre::setLowTread(c.low_summer_x10, static_cast<uint8_t>(std::min<int>(60, c.low_winter_x10 + 5))); });
+    sp::rowInfo(l, []() {
+        return string("Avvisi: 0,3 bar sotto la consigliata = pressione bassa; 0,5 bar sotto o battistrada a 1,6 mm = urgente "
+                      "(il popup torna a ogni accensione finch\xC3\xA8 non registri un nuovo controllo). "
+                      "\"Avviso a veicolo fermo\" e \"Ripeti dopo\" sono quelli della pagina Manutenzione.");
+    });
+
+    const auto v = tyre::list();
+    sp::section(l, "REGISTRO GOMME");
+    if (v.empty()) sp::rowInfo(l, []() { return string("Ancora nessun controllo: registra il primo per far partire i promemoria."); });
+    for (size_t i = 0; i < v.size() && i < 40; ++i) {
+        const auto c = v[i];
+        const int gi = static_cast<int>(i);
+        sp::rowNav(l, day_date(c.epoch).c_str(), [c]() { return tyre_summary(c); }, [gi]() { page_tyre_form(gi); });
+    }
+    if (v.size() > 40) sp::rowInfo(l, [n = v.size()]() { return fmt("Qui gli ultimi 40 su %u: tutti nel file gomme.csv sulla microSD.", static_cast<unsigned>(n)); });
+
+    sp::section(l, "");
+    sp::rowInfo(l, []() {
+        return tyre::onSd() ? string("Registro sulla microSD: gomme.bin e gomme.csv (si apre con Excel).")
+                            : string("MicroSD assente: si tengono solo gli ultimi 20 controlli.");
+    });
+    if (!v.empty()) {
+        sp::rowAction(l, "Cancella il registro gomme", []() {
+            sp::confirm("Cancella registro", "Cancellare tutti i controlli delle gomme? Non si pu\xC3\xB2 annullare.", "Cancella",
+                        []() { tyre::clearAll(); reopen_tyres(); }, true);
         }, true);
     }
 }
@@ -1760,6 +2147,14 @@ void openMaint(int fluid) {
     showPage(Page::Setup);
     page_maint();
     if (fluid >= 0 && fluid < maint::kFluids) page_check_form(static_cast<maint::Fluid>(fluid), -1);
+}
+
+void openTyres(bool form) {
+    sp::popAll();
+    showPage(Page::Setup);
+    page_maint();
+    page_tyres();
+    if (form) page_tyre_form(-1);
 }
 
 void debugOpen(int n) {

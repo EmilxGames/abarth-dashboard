@@ -135,6 +135,8 @@ void snooze();
 /// Popup gia' mostrato in questa accensione (non lo ripropone finche' non si riavvia o scade)
 void markShownThisBoot();
 bool shownThisBoot();
+/// "Piu' tardi" in corso (vale anche per le gomme)
+bool snoozeActive();
 
 /// Incrementato a ogni modifica
 uint32_t revision();

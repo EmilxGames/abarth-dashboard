@@ -28,6 +28,7 @@ struct Row {
     std::function<int()> get_i;
     std::function<void(int)> set_i;
     int seg_sel = -2;
+    bool seg_multi = false;        ///< scelta multipla: get_i() = maschera di bit
 };
 
 struct Page {
@@ -306,12 +307,26 @@ void seg_apply(Row* r) {
     const int sel = r->get_i ? r->get_i() : -1;
     if (sel == r->seg_sel) return;
     r->seg_sel = sel;
-    for (size_t i = 0; i < r->segs.size(); ++i) seg_style(r->segs[i], static_cast<int>(i) == sel);
+    for (size_t i = 0; i < r->segs.size(); ++i)
+        seg_style(r->segs[i], r->seg_multi ? ((sel >> i) & 1) != 0 : static_cast<int>(i) == sel);
 }
+void seg_row(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+             std::function<int()> get, std::function<void(int)> set, int per_row, bool multi);
 }  // namespace
 
 void rowSegment(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
                 std::function<int()> get, std::function<void(int)> set, int per_row) {
+    seg_row(list, title, options, std::move(get), std::move(set), per_row, false);
+}
+
+void rowSegmentMulti(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+                     std::function<int()> get_mask, std::function<void(int)> toggle, int per_row) {
+    seg_row(list, title, options, std::move(get_mask), std::move(toggle), per_row, true);
+}
+
+namespace {
+void seg_row(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+             std::function<int()> get, std::function<void(int)> set, int per_row, bool multi) {
     Page* p = page_of(list);
     if (!p || options.empty()) return;
     const int n = static_cast<int>(options.size());
@@ -351,9 +366,11 @@ void rowSegment(lv_obj_t* list, const char* title, const std::vector<std::string
     }
     r->get_i = std::move(get);
     r->set_i = std::move(set);
+    r->seg_multi = multi;
     seg_apply(r.get());
     p->rows.push_back(std::move(r));
 }
+}  // namespace
 
 void rowInfo(lv_obj_t* list, TextFn text) {
     Page* p = page_of(list);

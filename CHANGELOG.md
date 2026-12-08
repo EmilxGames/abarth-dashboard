@@ -3,6 +3,27 @@
 Storico dei lavori sul firmware, dal più recente. Il dettaglio di ogni
 modifica è nei messaggi dei commit (`git log`).
 
+## 8 dicembre 2026: promemoria e registro delle gomme
+
+Compilato; da provare sul display.
+
+- **Impostazioni > Manutenzione > Gomme**: pressione delle 4 ruote (passi di
+  0,1 bar) e battistrada (passi di 0,5 mm), con "Tutte insieme" e la scelta
+  "Tutto / Pressione / Battistrada"; interventi (gonfiate, rotazione, cambio
+  stagione, riparata, nuove, anche più di uno), danni (tagli o bolle, usura
+  irregolare, chiodo), nota, data, ora e km.
+- Gomme montate (estive, invernali, 4 stagioni), misura, da quando sono
+  montate; pressione consigliata davanti e dietro impostata dall'utente.
+- Promemoria: pressione ogni mese, battistrada ogni 3 mesi o 5.000 km
+  (modificabili). Avvisi: 0,3 bar sotto la consigliata = bassa, 0,5 bar o
+  battistrada a 1,6 mm = urgente (popup rosso a ogni accensione); battistrada
+  basso sotto 3 mm (estive) / 4 mm (invernali), modificabile.
+- **Registro** su microSD (`gomme.bin` + `gomme.csv` per Excel).
+- **Popup unico** per liquidi e gomme: stesso "Più tardi" e stesso
+  interruttore "Avviso a veicolo fermo"; mostra le pressioni dell'ultimo
+  controllo ruota per ruota.
+- Nuovo mattone `sp::rowSegmentMulti` (pulsanti con più scelte accese).
+
 ## 8 dicembre 2026: promemoria e registro dei liquidi
 
 Compilato; da provare sul display.
