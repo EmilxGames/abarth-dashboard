@@ -3,6 +3,25 @@
 Storico dei lavori sul firmware, dal più recente. Il dettaglio di ogni
 modifica è nei messaggi dei commit (`git log`).
 
+## 8 dicembre 2026: promemoria e registro dei liquidi
+
+Compilato; da provare sul display.
+
+- **Impostazioni > Manutenzione**: promemoria per olio motore, liquido
+  refrigerante e liquido freni, ogni tot giorni e/o ogni tot km (vale il
+  primo), modificabili per ciascun liquido.
+- **Scheda del controllo**: data e ora (anche nel passato), km del
+  cruscotto stimati, livello sull'asta (sotto MIN, 1/4…3/4, MAX, sopra MAX),
+  rabbocco in ml, colore (olio anche "lattiginoso"), nota. Avvisi dopo il
+  salvataggio nei casi da non ignorare.
+- **Registro** su microSD (`manutenzione.bin` + `manutenzione.csv` per
+  Excel), modificabile e cancellabile voce per voce; ml aggiunti in 12 mesi
+  e consumo d'olio stimato ogni 1.000 km.
+- **Popup "Controllo liquidi"** nella UI Moderno, solo a veicolo fermo e una
+  volta per accensione, con "Più tardi" e "Registra controllo"; voce anche
+  nel centro notifiche.
+- Nuovo mattone `sp::rowSegment` per le scelte a pulsanti nelle Impostazioni.
+
 ## 8 dicembre 2026: controllo generale e migliorie
 
 Flashato sul display e provato al banco.

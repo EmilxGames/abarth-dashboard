@@ -12,6 +12,8 @@ bool inSubPage();
 /// counter: contatore da aprire, kOpenEco per la guida a risparmio
 constexpr int kOpenEco = 99;
 void openFuel(int counter = -1);
+/// Apre Impostazioni > Manutenzione e, con fluid >= 0, la scheda per registrare il controllo
+void openMaint(int fluid = -1);
 /// Chiude tutte le sottopagine (torna all'elenco categorie)
 void closeSubPages();
 /// Lista scorrevole delle categorie (benchmark)

@@ -100,24 +100,72 @@ come finestra bloccante.
 | Fonte del calcolo | | sola lettura: PID 5E / MAF / stima |
 | Calibrazione automatica, Correzione | sì, 0% | coefficiente salvato insieme ai contatori |
 
-## 8. Diagnostica ECU
+## 8. Manutenzione
+
+Controlli dei liquidi (olio motore, liquido refrigerante, liquido freni):
+promemoria, scheda del controllo e registro (`main/config/maint_log.*`).
+
+| Voce | Predefinito | Note |
+|---|---|---|
+| Prossimi controlli | | per ogni liquido: "tra N giorni / km", "scaduto da…", "mai registrato"; tocco = pagina del liquido |
+| + Registra un controllo | | scelta del liquido, poi la scheda del controllo |
+| Registro | | ultime 3 voci + "Tutto il registro" (fino a 120 a schermo; tutte nel CSV) |
+| Avviso a veicolo fermo | sì | popup quando un liquido è da controllare |
+| "Più tardi" ripropone | 1 giorno | da 1 ora a 7 giorni |
+| Cancella tutto il registro | | con conferma |
+
+**Pagina del liquido**: ultimo controllo (data, livello, colore, prossimo),
+**+ Aggiungi controllo**, promemoria (Attivo; Ogni: da 1 settimana a 1 anno
+o "solo a km"; Oppure ogni: da 300 a 15.000 km o "solo a tempo"; vale la
+scadenza che arriva prima), statistiche (ml aggiunti in 12 mesi; per l'olio
+il consumo stimato in L ogni 1.000 km, dopo almeno 500 km tra i controlli) e
+registro del liquido.
+
+| Liquido | Promemoria predefinito |
+|---|---|
+| Olio motore | ogni mese oppure ogni 1.000 km |
+| Liquido refrigerante | ogni mese |
+| Liquido freni | ogni 3 mesi |
+
+**Scheda del controllo** (nuovo o modifica di una voce): giorno e ora
+(predefiniti: adesso; ±1 giorno, ±15 min, mai nel futuro), km del cruscotto
+(stimati dall'ultimo inserito + km fatti da allora, modificabili con la
+tastiera), livello prima del rabbocco (sotto il MIN, 1/4, 2/4, 3/4, MAX,
+sopra il MAX), rabbocco ("Niente, a livello" oppure "Rabboccato" con i ml:
+passi da 50 ml, 10 ml per i freni), colore (olio: chiaro, ambra, scuro, nero,
+lattiginoso; freni: chiaro, ambra, scuro), nota libera. Dopo il salvataggio
+un messaggio avvisa nei casi da non ignorare (olio lattiginoso, livello sotto
+il minimo non rabboccato, liquido freni calato o scuro, olio nero).
+
+Il **popup** compare nella UI Moderno solo a veicolo fermo (velocità ≤2 km/h
+da 5 s, oppure né velocità né giri: auto spenta o non collegata), almeno
+15 s dopo l'avvio e una sola volta per accensione. Se si parte (≥6 km/h)
+sparisce da solo. "Più tardi" lo zittisce per il tempo scelto; "Registra
+controllo" apre la scheda del primo liquido scaduto. Quando compare aggiunge
+anche una voce al centro notifiche.
+
+I km sono quelli del contatore **Totale reale** del computer di bordo (anche
+con la simulazione attiva). Se il Totale viene azzerato, i km del promemoria
+ripartono da zero. Il registro è unico: la simulazione non lo tocca.
+
+## 9. Diagnostica ECU
 
 - **Leggi errori (DTC)**: Mode 03, con il risultato a schermo.
 - **Cancella errori e spia motore**: Mode 04. Si può fare solo a motore spento e auto
   ferma, e chiede una doppia conferma.
 
-## 9. Data e ora
+## 10. Data e ora
 
 Ora e data attuali; regolazione di ore, minuti, giorno, mese e anno;
 azzeramento dei secondi; sincronizzazione via Wi-Fi (NTP); ripristino della
 data del firmware.
 
-## 10. MicroSD e log
+## 11. MicroSD e log
 
 Stato della scheda, Monta/rimonta, Test velocità, Nuova sessione di log, Svuota
 vecchi log, **Aggiorna da MicroSD** (`/sdcard/update.bin` o `firmware.bin`).
 
-## 11. Web Server
+## 12. Web Server
 
 Stato, indirizzo, Avvia/arresta (si spegne da solo dopo 10 min) e
 collegamento a una rete. Le pagine del server sono:
@@ -127,7 +175,7 @@ collegamento a una rete. Le pagine del server sono:
 - `/telemetry/delete` (in POST)
 - `/update` (OTA)
 
-## 12. Sistema
+## 13. Sistema
 
 - **Informazioni**: revisione del chip, versione IDF, SRAM e PSRAM libere,
   partizione attiva, data del firmware, letture OBD e frame CAN.
@@ -149,6 +197,7 @@ collegamento a una rete. Le pagine del server sono:
 | namespace `abarth_fuel` | copia del registro rifornimenti; a motore spento / ogni 10 min |
 | namespace `abarth_ntf` | copia del centro notifiche |
 | namespace `abarth_lk` | reti Wi-Fi e dongle salvati |
+| namespace `abarth_mnt` | solo senza microSD: regole dei promemoria (`cfg`) e ultimi 20 controlli (`log`), scritti solo dopo un tocco |
 
 Non sono più in NVS:
 
@@ -163,6 +212,8 @@ Non sono più in NVS:
 | `/sdcard/eco.bin` | statistiche guida a risparmio | atomica |
 | `/sdcard/rifornimenti.bin` | storico dei pieni | atomica |
 | `/sdcard/notifiche.bin` | centro notifiche (campanella) | atomica |
+| `/sdcard/manutenzione.bin` | registro controlli liquidi, regole dei promemoria, "Più tardi" | atomica, solo dopo un tocco dell'utente |
+| `/sdcard/manutenzione.csv` | lo stesso registro leggibile (Excel: separatore `;`) | atomica, insieme al `.bin` |
 | `*_sim.bin` | gli stessi file per la modalità simulazione, tenuti separati | atomica |
 | `/sdcard/logs/*.csv` | telemetria, una sessione per avvio, fflush+fsync ogni 5 s | continua |
 | `/sdcard/update.bin`, `/sdcard/firmware.bin` | firmware da installare | dopo l'installazione viene rinominato, così non si riapplica |

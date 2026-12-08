@@ -1,5 +1,6 @@
 #include "ui_v2/sp_kit.h"
 
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include "lvgl.h"
@@ -23,6 +24,10 @@ struct Row {
     std::function<void(bool)> set_b;
     std::function<void(int)> preview, commit;
     lv_obj_t* slider_val = nullptr;
+    std::vector<lv_obj_t*> segs;    ///< pulsanti della scelta a segmenti
+    std::function<int()> get_i;
+    std::function<void(int)> set_i;
+    int seg_sel = -2;
 };
 
 struct Page {
@@ -289,6 +294,66 @@ lv_obj_t* rowCustom(lv_obj_t* list, int32_t h) {
 }
 
 int32_t rowWidth() { return cw(); }
+
+namespace {
+void seg_style(lv_obj_t* b, bool on) {
+    lv_obj_set_style_bg_color(b, c(on ? kText : kTrack), 0);
+    lv_obj_t* l = lv_obj_get_child(b, 0);
+    if (l) lv_obj_set_style_text_color(l, c(on ? kBg : kSecondary), 0);
+}
+
+void seg_apply(Row* r) {
+    const int sel = r->get_i ? r->get_i() : -1;
+    if (sel == r->seg_sel) return;
+    r->seg_sel = sel;
+    for (size_t i = 0; i < r->segs.size(); ++i) seg_style(r->segs[i], static_cast<int>(i) == sel);
+}
+}  // namespace
+
+void rowSegment(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+                std::function<int()> get, std::function<void(int)> set, int per_row) {
+    Page* p = page_of(list);
+    if (!p || options.empty()) return;
+    const int n = static_cast<int>(options.size());
+    const int cols = per_row > 0 && per_row < n ? per_row : n;
+    const int lines = (n + cols - 1) / cols;
+    constexpr int32_t kPadX = 24, kSegGap = 8, kSegH = 56, kTop = 16;
+    const bool has_title = title && *title;
+    const int32_t title_h = has_title ? lv_font_get_line_height(fontBody()) + 12 : 0;
+    const int32_t h = kTop + title_h + lines * kSegH + (lines - 1) * kSegGap + 18;
+    auto r = std::make_unique<Row>();
+    lv_obj_t* row = add_row(p, h, false);
+    if (has_title) {
+        lv_obj_t* t = w::label(row, title, fontBody(), kText);
+        lv_obj_set_pos(t, kCardPad, kTop);
+    }
+    const int32_t bw = (cw() - 2 * kPadX - (cols - 1) * kSegGap) / cols;
+    const lv_font_t* f = cols >= 5 ? fontStatus() : fontUnit();
+    for (int i = 0; i < n; ++i) {
+        const int32_t x = kPadX + (i % cols) * (bw + kSegGap);
+        const int32_t y = kTop + title_h + (i / cols) * (kSegH + kSegGap);
+        lv_obj_t* b = w::box(row, x, y, bw, kSegH, kTrack, 14);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_remove_flag(b, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_set_style_bg_color(b, c(kCardPress), LV_STATE_PRESSED);
+        lv_obj_t* l = w::label(b, options[i].c_str(), f, kSecondary);
+        lv_obj_center(l);
+        lv_obj_set_user_data(b, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        lv_obj_add_event_cb(b, [](lv_event_t* e) {
+            auto* rr = static_cast<Row*>(lv_event_get_user_data(e));
+            const int idx = static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(
+                static_cast<lv_obj_t*>(lv_event_get_current_target(e)))));
+            if (rr->set_i) rr->set_i(idx);
+            seg_apply(rr);
+            refresh();
+        }, LV_EVENT_CLICKED, r.get());
+        r->segs.push_back(b);
+    }
+    r->get_i = std::move(get);
+    r->set_i = std::move(set);
+    seg_apply(r.get());
+    p->rows.push_back(std::move(r));
+}
 
 void rowInfo(lv_obj_t* list, TextFn text) {
     Page* p = page_of(list);
@@ -608,6 +673,7 @@ void refresh() {
                 lv_label_set_text(r->value, s.c_str());
             }
         }
+        if (!r->segs.empty()) seg_apply(r.get());
         if (r->sw && r->get_b) {
             const bool on = r->get_b();
             if (on != lv_obj_has_state(r->sw, LV_STATE_CHECKED)) {

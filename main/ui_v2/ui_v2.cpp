@@ -21,6 +21,7 @@
 #include "ui_v2/alert_levels.h"
 #include "ui_v2/background.h"
 #include "ui_v2/notify_page.h"
+#include "ui_v2/maint_popup.h"
 #include "ui_v2/theme.h"
 #include "ui_v2/widgets.h"
 
@@ -267,6 +268,7 @@ void on_timer(lv_timer_t*) {
     const int64_t now_ms = esp_timer_get_time() / 1000;
     if ((n & 1) == 0) ui::background_tick();   // 10 Hz come nella UI Classica
     if ((n % 10) == 0) update_status();
+    if ((n % 20) == 5) maint_popup::tick(now_ms);   // promemoria liquidi, 1 volta al secondo
     ++n;
     pages::update(g_current, now_ms);
 }

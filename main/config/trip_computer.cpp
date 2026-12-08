@@ -513,6 +513,11 @@ Snapshot snapshot() {
     return g_snap;
 }
 
+double realTotalKm() {
+    std::lock_guard<std::mutex> l(g_mx);
+    return g_loaded && g_st ? g_st[0].c[Total].km : 0.0;
+}
+
 void reset(CounterId id) {
     if (id >= kCounters) return;
     std::lock_guard<std::mutex> l(g_mx);

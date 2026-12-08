@@ -24,6 +24,7 @@
 #include "config/connection.h"
 #include "config/auto_brightness.h"
 #include "config/fuel_log.h"
+#include "config/maint_log.h"
 #include "config/trip_computer.h"
 #include "config/saved_links.h"
 #include "config/settings.h"
@@ -743,6 +744,333 @@ void page_fuel() {
     });
 }
 
+// =========================================================== MANUTENZIONE
+// Controlli dei liquidi: promemoria, scheda del controllo e registro (config/maint_log)
+void page_maint();
+void page_fluid(maint::Fluid f);
+void page_check_form(maint::Fluid f, int edit_idx);
+
+maint::Check* g_draft = nullptr;   ///< controllo in compilazione (in PSRAM)
+int g_draft_idx = -1;              ///< voce modificata (-1 = nuova)
+
+string day_date(uint32_t epoch) {
+    if (!epoch) return "data sconosciuta";
+    const time_t t = epoch;
+    struct tm lt;
+    localtime_r(&t, &lt);
+    return fmt("%02d/%02d/%04d", lt.tm_mday, lt.tm_mon + 1, lt.tm_year + 1900);
+}
+
+/// 48210 -> "48.210"
+string thousands(uint32_t v) {
+    if (v < 1000) return fmt("%u", static_cast<unsigned>(v));
+    if (v < 1000000) return fmt("%u.%03u", static_cast<unsigned>(v / 1000), static_cast<unsigned>(v % 1000));
+    return fmt("%u.%03u.%03u", static_cast<unsigned>(v / 1000000), static_cast<unsigned>(v / 1000 % 1000), static_cast<unsigned>(v % 1000));
+}
+
+string due_text(maint::Fluid f) {
+    const auto r = maint::config().rule[f];
+    const auto d = maint::due(f);
+    if (!r.enabled) return d.has_last ? fmt("ultimo %s", day_date(d.last_epoch).c_str()) : string("promemoria spento");
+    if (!d.has_last) return "mai registrato";
+    if (d.due) {
+        if (d.by_days && d.days_left <= 0) return d.days_left == 0 ? string("da controllare oggi") : fmt("scaduto da %d gg", -d.days_left);
+        return fmt("scaduto da %.0f km", -d.km_left);
+    }
+    string t;
+    if (d.by_days) t = d.days_left == 1 ? string("domani") : fmt("tra %d giorni", d.days_left);
+    if (d.by_km) t += (t.empty() ? string("tra ") : string(" \xC2\xB7 ")) + fmt("%.0f km", d.km_left);
+    return t.empty() ? string("-") : t;
+}
+
+string check_summary(const maint::Check& c) {
+    const auto res = static_cast<maint::Result>(c.result);
+    string t = res == maint::Result::ToppedUp ? fmt("+%u ml", c.added_ml)
+             : res == maint::Result::Ok ? string("a livello") : string("non controllato");
+    if (c.level) t += fmt(" \xC2\xB7 %s", maint::levelName(static_cast<maint::Level>(c.level)));
+    return t;
+}
+
+const char* fluid_short(uint8_t f) { return f == maint::Oil ? "Olio" : f == maint::Coolant ? "Refrigerante" : "Freni"; }
+
+void reopen_maint_then(std::function<void()> then) {
+    async::postToUi([then]() { sp::popAll(); page_maint(); if (then) then(); });
+}
+
+/// Consigli dopo il salvataggio (livello basso, olio rovinato)
+void save_advice(const maint::Check& c) {
+    const auto lv = static_cast<maint::Level>(c.level);
+    const auto col = static_cast<maint::Color>(c.color);
+    const auto res = static_cast<maint::Result>(c.result);
+    string msg;
+    if (c.fluid == maint::Oil && col == maint::Color::Milky)
+        msg = "Olio lattiginoso o con schiuma: pu\xC3\xB2 esserci acqua o liquido refrigerante nell'olio. Fallo vedere da un meccanico prima di fare strada.";
+    else if (lv == maint::Level::BelowMin && res != maint::Result::ToppedUp)
+        msg = fmt("%s sotto il minimo e non rabboccato: rabbocca prima di ripartire.", maint::fluidName(static_cast<maint::Fluid>(c.fluid)));
+    else if (c.fluid == maint::Brake && (lv == maint::Level::BelowMin || res == maint::Result::ToppedUp))
+        msg = "Il liquido freni cala soprattutto con le pastiglie consumate, o se c'\xC3\xA8 una perdita: fai controllare l'impianto.";
+    else if (c.fluid == maint::Oil && col == maint::Color::Black)
+        msg = "Olio molto scuro: controlla quando \xC3\xA8 previsto il prossimo cambio olio.";
+    else if (c.fluid == maint::Brake && col == maint::Color::Dark)
+        msg = "Liquido freni scuro: di solito va sostituito (ogni 2 anni circa).";
+    if (!msg.empty()) async::postToUi([msg]() { sp::message("Attenzione", msg); });
+}
+
+void page_check_form(maint::Fluid f, int edit_idx) {
+    if (!g_draft) {
+        g_draft = static_cast<maint::Check*>(heap_caps_malloc(sizeof(maint::Check), MALLOC_CAP_SPIRAM));
+        if (!g_draft) return;
+    }
+    g_draft_idx = edit_idx;
+    if (edit_idx >= 0) {
+        const auto v = maint::list();
+        if (edit_idx >= static_cast<int>(v.size())) return;
+        *g_draft = v[edit_idx];
+        f = static_cast<maint::Fluid>(g_draft->fluid);
+    } else {
+        *g_draft = maint::draft(f);
+    }
+    maint::Check* d = g_draft;
+    lv_obj_t* l = sp::push(edit_idx >= 0 ? "Modifica controllo" : f == maint::Oil ? "Controllo olio motore"
+                           : f == maint::Coolant ? "Controllo refrigerante" : "Controllo liquido freni");
+    if (edit_idx >= 0) sp::section(l, maint::fluidName(f));
+    sp::rowStepper(l, "Giorno", [d]() { return day_date(d->epoch); },
+                   [d]() { if (d->epoch > 86400) d->epoch -= 86400; },
+                   [d]() {
+                       const uint32_t now = static_cast<uint32_t>(time(nullptr));
+                       if (d->epoch && d->epoch + 86400 <= now + 60) d->epoch += 86400;   // non nel futuro
+                   });
+    sp::rowStepper(l, "Ora", [d]() {
+        if (!d->epoch) return string("-");
+        const time_t t = d->epoch;
+        struct tm lt;
+        localtime_r(&t, &lt);
+        return fmt("%02d:%02d", lt.tm_hour, lt.tm_min);
+    }, [d]() { if (d->epoch > 900) d->epoch -= 900; }, [d]() { if (d->epoch) d->epoch += 900; });
+    sp::rowNav(l, "Km cruscotto", [d]() { return d->odo_km ? fmt("%s km", thousands(d->odo_km).c_str()) : string("inserisci"); }, [d]() {
+        sp::textInput("Km sul cruscotto", d->odo_km ? fmt("%u", static_cast<unsigned>(d->odo_km)) : string(""), false,
+                      [d](const string& s) {
+                          unsigned long v = 0;
+                          for (char ch : s) if (ch >= '0' && ch <= '9') v = v * 10 + (ch - '0');
+                          if (v <= 2000000) d->odo_km = static_cast<uint32_t>(v);
+                      });
+    });
+
+    sp::section(l, f == maint::Oil ? "LIVELLO SULL'ASTA (PRIMA DEL RABBOCCO)" : "LIVELLO NEL SERBATOIO (PRIMA)");
+    sp::rowSegment(l, "", {"< MIN", "1/4", "2/4", "3/4", "MAX", "> MAX"},
+                   [d]() { return static_cast<int>(d->level) - 1; },
+                   [d](int i) { d->level = static_cast<uint8_t>(i + 1); });
+
+    sp::section(l, "RABBOCCO");
+    sp::rowSegment(l, "", {"Niente, a livello", "Rabboccato"},
+                   [d]() { return d->result == static_cast<uint8_t>(maint::Result::ToppedUp) ? 1 : 0; },
+                   [d](int i) {
+                       d->result = static_cast<uint8_t>(i ? maint::Result::ToppedUp : maint::Result::Ok);
+                       if (i && !d->added_ml) d->added_ml = d->fluid == maint::Brake ? 20 : 100;
+                   });
+    const uint16_t step = f == maint::Brake ? 10 : 50;
+    sp::rowStepper(l, "Aggiunto", [d]() {
+        return d->result == static_cast<uint8_t>(maint::Result::ToppedUp) ? fmt("%u ml", d->added_ml) : string("-");
+    }, [d, step]() {
+        if (d->result != static_cast<uint8_t>(maint::Result::ToppedUp)) return;
+        d->added_ml = d->added_ml > step ? d->added_ml - step : 0;
+        if (!d->added_ml) d->result = static_cast<uint8_t>(maint::Result::Ok);
+    }, [d, step]() {
+        if (d->result != static_cast<uint8_t>(maint::Result::ToppedUp)) { d->result = static_cast<uint8_t>(maint::Result::ToppedUp); d->added_ml = 0; }
+        d->added_ml = std::min<uint16_t>(5000, d->added_ml + step);
+    });
+
+    if (maint::hasColor(f)) {
+        sp::section(l, f == maint::Oil ? "COLORE DELL'OLIO" : "COLORE DEL LIQUIDO");
+        if (f == maint::Oil)
+            sp::rowSegment(l, "", {"Chiaro", "Ambra", "Scuro", "Nero", "Lattiginoso"},
+                           [d]() { return static_cast<int>(d->color) - 1; },
+                           [d](int i) { d->color = static_cast<uint8_t>(i + 1); }, 3);
+        else
+            sp::rowSegment(l, "", {"Chiaro", "Ambra", "Scuro"},
+                           [d]() { return static_cast<int>(d->color) - 1; },
+                           [d](int i) { d->color = static_cast<uint8_t>(i + 1); });
+    }
+
+    sp::section(l, "");
+    sp::rowNav(l, "Nota", [d]() { return d->note[0] ? string(d->note) : string("aggiungi"); }, [d]() {
+        sp::textInput("Nota", d->note, false, [d](const string& s) { std::snprintf(d->note, sizeof(d->note), "%s", s.c_str()); });
+    });
+    sp::rowAction(l, edit_idx >= 0 ? "Salva modifiche" : "Salva nel registro", [d, f]() {
+        const maint::Check c = *d;
+        if (g_draft_idx >= 0) maint::update(g_draft_idx, c);
+        else maint::add(c);
+        reopen_maint_then([f]() { page_fluid(f); });
+        save_advice(c);   // dopo: la riapertura delle pagine chiuderebbe il messaggio
+    });
+    if (edit_idx >= 0) {
+        sp::rowAction(l, "Elimina controllo", [f]() {
+            sp::confirm("Elimina", "Eliminare questo controllo dal registro?", "Elimina", [f]() {
+                maint::remove(g_draft_idx);
+                reopen_maint_then([f]() { page_fluid(f); });
+            }, true);
+        }, true);
+    }
+}
+
+void open_check(int global_idx) { page_check_form(maint::Oil, global_idx); }
+
+uint16_t step_list(uint16_t v, const uint16_t* opts, int n, int dir) {
+    int i = 0;
+    while (i < n - 1 && opts[i] < v) ++i;      // primo >= v
+    if (opts[i] != v && dir < 0) return i > 0 ? opts[i - 1] : opts[0];
+    i = std::clamp(i + dir, 0, n - 1);
+    return opts[i];
+}
+
+constexpr uint16_t kDays[] = {0, 7, 14, 21, 30, 45, 60, 90, 120, 180, 365};
+constexpr uint16_t kKms[] = {0, 300, 500, 1000, 1500, 2000, 3000, 5000, 10000, 15000};
+
+string days_text(uint16_t d) {
+    if (!d) return "solo a km";
+    if (d % 30 == 0) return d == 30 ? string("1 mese") : fmt("%u mesi", d / 30);
+    if (d == 365) return "1 anno";
+    if (d % 7 == 0) return d == 7 ? string("1 settimana") : fmt("%u settimane", d / 7);
+    return fmt("%u giorni", d);
+}
+
+void page_fluid(maint::Fluid f) {
+    lv_obj_t* l = sp::push(maint::fluidName(f));
+    sp::section(l, "ULTIMO CONTROLLO");
+    sp::rowValue(l, "Data", [f]() { const auto d = maint::due(f); return d.has_last ? date_time(d.last_epoch) : string("mai registrato"); });
+    sp::rowValue(l, maint::hasColor(f) ? "Livello \xC2\xB7 colore" : "Livello", [f]() {
+        const auto d = maint::due(f);
+        if (!d.has_last) return string("-");
+        string t = maint::levelName(d.last_level);
+        if (maint::hasColor(f) && d.last_color != maint::Color::Unknown) t += fmt(" \xC2\xB7 %s", maint::colorName(d.last_color));
+        return t;
+    });
+    sp::rowValue(l, "Prossimo", [f]() { return due_text(f); });
+    sp::rowAction(l, "+ Aggiungi controllo", [f]() { page_check_form(f, -1); });
+
+    sp::section(l, "PROMEMORIA");
+    auto rule = [f]() { return maint::config().rule[f]; };
+    sp::rowToggle(l, "Attivo", [rule]() { return rule().enabled != 0; },
+                  [f, rule](bool on) { auto r = rule(); r.enabled = on; maint::setRule(f, r); });
+    sp::rowStepper(l, "Ogni", [rule]() { return days_text(rule().every_days); },
+                   [f, rule]() { auto r = rule(); r.every_days = step_list(r.every_days, kDays, 11, -1); if (!r.every_days && !r.every_km) r.every_days = 7; maint::setRule(f, r); },
+                   [f, rule]() { auto r = rule(); r.every_days = step_list(r.every_days, kDays, 11, +1); maint::setRule(f, r); });
+    sp::rowStepper(l, "Oppure ogni", [rule]() { const auto r = rule(); return r.every_km ? fmt("%s km", thousands(r.every_km).c_str()) : string("solo a tempo"); },
+                   [f, rule]() { auto r = rule(); r.every_km = step_list(r.every_km, kKms, 10, -1); if (!r.every_days && !r.every_km) r.every_km = 300; maint::setRule(f, r); },
+                   [f, rule]() { auto r = rule(); r.every_km = step_list(r.every_km, kKms, 10, +1); maint::setRule(f, r); });
+    sp::rowInfo(l, []() {
+        return string("Vale la scadenza che arriva prima. I km sono quelli del contatore Totale del display "
+                      "(dalla velocit\xC3\xA0), non della simulazione.");
+    });
+
+    sp::section(l, "STATISTICHE");
+    sp::rowValue(l, "Aggiunto in 12 mesi", [f]() {
+        const auto s = maint::stats(f);
+        return s.topups_12m ? fmt("%u ml in %d rabbocc%s", static_cast<unsigned>(s.added_ml_12m), s.topups_12m, s.topups_12m == 1 ? "o" : "hi")
+                            : string("niente");
+    });
+    if (f == maint::Oil) {
+        sp::rowValue(l, "Consumo stimato", []() {
+            const auto s = maint::stats(maint::Oil);
+            return s.l_per_1000km >= 0 ? fmt("%.2f L ogni 1.000 km", s.l_per_1000km) : string("dopo 500 km di controlli");
+        });
+    }
+
+    const auto v = maint::list(f);
+    sp::section(l, "REGISTRO");
+    if (v.empty()) {
+        sp::rowInfo(l, []() { return string("Nessun controllo registrato."); });
+    }
+    for (size_t i = 0; i < v.size() && i < 40; ++i) {
+        const auto c = v[i];
+        const int gi = maint::globalIndex(f, static_cast<int>(i));
+        string t = day_date(c.epoch);
+        if (maint::hasColor(f) && c.color) t += fmt(" \xC2\xB7 %s", maint::colorName(static_cast<maint::Color>(c.color)));
+        sp::rowNav(l, t.c_str(), [c]() { return check_summary(c); }, [gi]() { open_check(gi); });
+    }
+}
+
+void page_maint_log() {
+    lv_obj_t* l = sp::push("Registro controlli");
+    const auto v = maint::list();
+    if (v.empty()) sp::rowInfo(l, []() { return string("Nessun controllo registrato."); });
+    for (size_t i = 0; i < v.size() && i < 120; ++i) {
+        const auto c = v[i];
+        const int gi = static_cast<int>(i);
+        const string t = fmt("%s \xC2\xB7 %s", day_date(c.epoch).c_str(), fluid_short(c.fluid));
+        sp::rowNav(l, t.c_str(), [c]() { return check_summary(c); }, [gi]() { open_check(gi); });
+    }
+    if (v.size() > 120) sp::rowInfo(l, [n = v.size()]() { return fmt("Qui le ultime 120 voci su %u: tutte nel file manutenzione.csv sulla microSD.", static_cast<unsigned>(n)); });
+}
+
+constexpr uint8_t kSnooze[] = {1, 2, 4, 8, 12, 24, 48, 72, 168};
+
+string snooze_text(uint8_t h) {
+    if (h >= 24 && h % 24 == 0) return h == 24 ? string("1 giorno") : fmt("%u giorni", h / 24);
+    return h == 1 ? string("1 ora") : fmt("%u ore", h);
+}
+
+void page_maint() {
+    lv_obj_t* l = sp::push("Manutenzione");
+    sp::section(l, "PROSSIMI CONTROLLI");
+    for (int i = 0; i < maint::kFluids; ++i) {
+        const auto f = static_cast<maint::Fluid>(i);
+        sp::rowNav(l, maint::fluidName(f), [f]() { return due_text(f); }, [f]() { page_fluid(f); });
+    }
+    sp::rowAction(l, "+ Registra un controllo", []() {
+        sp::choice("Quale liquido?", {"Olio motore", "Liquido refrigerante", "Liquido freni"}, []() { return -1; },
+                   [](int i) { async::postToUi([i]() { page_check_form(static_cast<maint::Fluid>(i), -1); }); });
+    });
+
+    const auto v = maint::list();
+    sp::section(l, "REGISTRO");
+    if (v.empty()) {
+        sp::rowInfo(l, []() {
+            return string("Ancora nessun controllo. Registra il primo per far partire i promemoria: "
+                          "da quel giorno il display conta tempo e km.");
+        });
+    }
+    for (size_t i = 0; i < v.size() && i < 3; ++i) {
+        const auto c = v[i];
+        const int gi = static_cast<int>(i);
+        const string t = fmt("%s \xC2\xB7 %s", day_date(c.epoch).c_str(), fluid_short(c.fluid));
+        sp::rowNav(l, t.c_str(), [c]() { return check_summary(c); }, [gi]() { open_check(gi); });
+    }
+    if (v.size() > 3) sp::rowNav(l, "Tutto il registro", [n = v.size()]() { return fmt("%u voci", static_cast<unsigned>(n)); }, []() { page_maint_log(); });
+
+    sp::section(l, "PROMEMORIA");
+    sp::rowToggle(l, "Avviso a veicolo fermo", []() { return maint::config().popup != 0; }, [](bool on) { maint::setPopup(on); });
+    sp::rowStepper(l, "\"Pi\xC3\xB9 tardi\" ripropone", []() { return fmt("dopo %s", snooze_text(maint::config().snooze_hours).c_str()); },
+                   []() {
+                       const uint8_t h = maint::config().snooze_hours;
+                       uint8_t nv = kSnooze[0];
+                       for (uint8_t o : kSnooze) if (o < h) nv = o;
+                       maint::setSnoozeHours(nv);
+                   },
+                   []() {
+                       const uint8_t h = maint::config().snooze_hours;
+                       uint8_t nv = kSnooze[sizeof(kSnooze) - 1];
+                       for (int i = static_cast<int>(sizeof(kSnooze)) - 1; i >= 0; --i) if (kSnooze[i] > h) nv = kSnooze[i];
+                       maint::setSnoozeHours(nv);
+                   });
+    sp::rowInfo(l, []() {
+        return string("L'avviso compare solo a veicolo fermo (all'accensione o a una sosta), mai mentre guidi. "
+                      "Le scadenze di ogni liquido si cambiano toccandone il nome qui sopra.");
+    });
+
+    sp::section(l, "");
+    sp::rowInfo(l, []() {
+        return maint::onSd() ? string("Registro sulla microSD: manutenzione.bin e manutenzione.csv (si apre con Excel).")
+                             : string("MicroSD assente: si tengono solo gli ultimi 20 controlli.");
+    });
+    if (!v.empty()) {
+        sp::rowAction(l, "Cancella tutto il registro", []() {
+            sp::confirm("Cancella registro", "Cancellare tutti i controlli registrati? Non si pu\xC3\xB2 annullare.", "Cancella",
+                        []() { maint::clearAll(); reopen_maint_then(nullptr); }, true);
+        }, true);
+    }
+}
+
 // =========================================================== ORDINE PAGINE
 const char* const kDataPageNames[page_order::kData] = {"GUIDA", "TEMPERATURE", "PRESSIONI", "ELETTRICO", "PERSONALE", "CONSUMI"};
 
@@ -1335,6 +1663,7 @@ const Cat kCats[] = {
     {"Unit\xC3\xA0 di misura", page_unita},
     {"Allarmi", page_allarmi},
     {"Consumi e rifornimenti", page_fuel},
+    {"Manutenzione", page_maint},
     {"Diagnostica ECU", page_dtc},
     {"Data e ora", page_data},
     {"MicroSD e log", page_sd},
@@ -1392,6 +1721,13 @@ void openFuel(int counter) {
     page_fuel();
     if (counter == kOpenEco) page_eco();
     else if (counter >= 0) page_trip_counter(counter);
+}
+
+void openMaint(int fluid) {
+    sp::popAll();
+    showPage(Page::Setup);
+    page_maint();
+    if (fluid >= 0 && fluid < maint::kFluids) page_check_form(static_cast<maint::Fluid>(fluid), -1);
 }
 
 void debugOpen(int n) {

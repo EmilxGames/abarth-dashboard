@@ -69,6 +69,8 @@ struct BandsView {
 /// Avvia il task (dopo settings, SD e registro rifornimenti)
 void start();
 Snapshot snapshot();
+/// Km del contatore Totale dei dati reali (anche con la simulazione attiva); 0 = non caricato
+double realTotalKm();
 /// Azzera un contatore (Totale compreso, dalle Impostazioni)
 void reset(CounterId id);
 /// Chiamato dal registro rifornimenti: level_used_l = litri scesi nel

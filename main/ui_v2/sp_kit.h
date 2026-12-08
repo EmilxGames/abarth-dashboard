@@ -44,6 +44,10 @@ void rowAction(lv_obj_t* list, const char* title, Fn on_tap, bool destructive = 
 /// (statici); larghezza = rowWidth()
 lv_obj_t* rowCustom(lv_obj_t* list, int32_t h);
 int32_t rowWidth();
+/// Scelta a pulsanti affiancati (titolo sopra, facoltativo); per_row = pulsanti
+/// per riga (0 = tutti su una riga). get() < 0 = nessuno selezionato
+void rowSegment(lv_obj_t* list, const char* title, const std::vector<std::string>& options,
+                std::function<int()> get, std::function<void(int)> set, int per_row = 0);
 /// Testo su piu' righe aggiornato periodicamente
 void rowInfo(lv_obj_t* list, TextFn text);
 /// Slider 0..100 (anteprima durante il trascinamento, commit al rilascio)

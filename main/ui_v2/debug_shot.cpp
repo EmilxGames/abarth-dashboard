@@ -539,7 +539,7 @@ void wifi_test() {
     dump(102);
     ESP_LOGW("TOUCH_TEST", "ricerca Wi-Fi (modalita' %d): elenco reti aperto=%d %s", (int)settings::current().connection_mode,
              depth >= 2, depth >= 2 ? "OK" : "ERRORE");
-    if (lvgl_port_lock(-1)) { settings_pages::closeSubPages(); settings_pages::debugOpen(8); settings_pages::closeSubPages(); lvgl_port_unlock(); }
+    if (lvgl_port_lock(-1)) { settings_pages::closeSubPages(); settings_pages::debugOpen(9); settings_pages::closeSubPages(); lvgl_port_unlock(); }
     if (lvgl_port_lock(-1)) { settings_pages::debugWebStart(); lvgl_port_unlock(); }
     vTaskDelay(pdMS_TO_TICKS(500));
     dump(103);

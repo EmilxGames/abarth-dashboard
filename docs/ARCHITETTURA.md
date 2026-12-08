@@ -94,6 +94,22 @@ freschi; un dato più vecchio di qualche secondo diventa `—`.
     Record solo sui viaggi di almeno 10 km.
   - Tutto lo stato sta in PSRAM.
 
+## Manutenzione (controlli dei liquidi)
+
+- `config/maint_log.*`: registro dei controlli (fino a 400 voci, ordinate per
+  data, in PSRAM), regole dei promemoria per liquido (giorni e/o km) e
+  "Più tardi". Un solo file `/sdcard/manutenzione.bin` più la copia
+  `manutenzione.csv`, salvati da un task creato al primo salvataggio (non
+  all'avvio). Senza microSD: regole e ultimi 20 controlli in NVS
+  (`abarth_mnt`). Si scrive solo dopo un tocco dell'utente.
+- Scadenza: giorni dall'ultimo controllo vero (le voci "non controllato" non
+  contano) oppure km del Totale reale (`trip::realTotalKm()`).
+- `ui_v2/maint_popup.*`: popup su `lv_layer_top()`, sfondo opaco, controllato
+  una volta al secondo dal timer della UI. Solo a veicolo fermo, una volta per
+  accensione. La UI Classica non lo mostra.
+- `ui_v2/settings_pages.cpp` (sezione MANUTENZIONE) e `sp::rowSegment`
+  (pulsanti di scelta affiancati, nuovo mattone di `sp_kit`).
+
 ## Salvataggi e flash
 
 **Regola d'oro: scrivere in flash il meno possibile.** Ogni scrittura in
@@ -106,6 +122,7 @@ lampeggiare di blu il display.
 | Eco (`eco.bin`) | sì | come sopra |
 | Rifornimenti | sì | stato "soft": a motore spento o ogni 10 min. Prima c'erano un salvataggio ogni 60 s e uno ogni 5 min |
 | Notifiche | sì | copia |
+| Manutenzione | sì, solo dopo un tocco | solo senza SD (regole + ultimi 20) |
 | Impostazioni | | solo quando cambiano. Se il valore è uguale non si scrive |
 
 "Motore acceso" vuol dire un dato RPM più recente di 3 s e ≥300 giri.
